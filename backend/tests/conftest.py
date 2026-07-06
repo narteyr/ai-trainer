@@ -1,6 +1,15 @@
-"""Shared test fixtures: build a tiny in-memory PDF to exercise the pipeline."""
+"""Shared test fixtures: build a tiny in-memory PDF to exercise the pipeline.
+
+Tests must be deterministic regardless of the developer's .env, so we force MOCK
+model mode here (env vars take precedence over .env) before the app is imported.
+"""
 
 from __future__ import annotations
+
+import os
+
+os.environ["MODEL_API_STYLE"] = "mock"
+os.environ["MODEL_API_KEY"] = ""
 
 import fitz
 import pytest

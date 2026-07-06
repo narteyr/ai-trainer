@@ -11,6 +11,9 @@ venv/
 .env
 *.env
 !.env.example
+# Local env overrides (Vite)
+.env.local
+.env.*.local
 
 # Data (generated artifacts)
 backend/data/uploads/*
@@ -29,3 +32,21 @@ frontend/.vite/
 Thumbs.db
 .idea/
 .vscode/
+
+# Claude Code local settings
+.claude/settings.local.json
+
+# Logs
+*.log
+backend/logs/
+
+# Scratch / run artifacts
+backend/run_pdf.py
+backend/run_pdf_output.json
+
+# Test fixture source documents (large / potentially confidential)
+backend/tests/data/*.pdf
+
+# Generated decks — keep only v3 as the single test material
+/GTP_Training_Deck.pptx
+/GTP_Training_Deck_v2.pptx

@@ -23,6 +23,7 @@ class TrainingState(TypedDict, total=False):
     parsed: dict[str, Any]
     analysis: dict[str, Any]
     course_plan: dict[str, Any]
+    module_contexts: list[dict]   # per-module filtered facts + image catalog
     deck: dict[str, Any]
     validation: dict[str, Any]
     image_lookup: dict[str, str]

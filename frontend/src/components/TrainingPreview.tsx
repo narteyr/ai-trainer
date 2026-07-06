@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { imageUrl } from "../api/trainingApi";
 import type { SlideSpec } from "../types/training";
 
@@ -6,65 +7,206 @@ interface Props {
   slides: SlideSpec[];
 }
 
-function SlideCard({ documentId, slide, index }: { documentId: string; slide: SlideSpec; index: number }) {
+function TitleSlide({ slide }: { slide: SlideSpec }) {
   return (
-    <div className={`slide slide--${slide.layout}`}>
-      <div className="slide__num">{index + 1}</div>
-      <div className="slide__layout-tag">{slide.layout}</div>
-      <h4 className="slide__title">{slide.title || "(untitled)"}</h4>
+    <div className="sl sl--title">
+      <div className="sl-title__body">
+        <h2 className="sl-title__heading">{slide.title}</h2>
+        {slide.bullets.slice(0, 2).map((b, i) => (
+          <p key={i} className="sl-title__sub">{b}</p>
+        ))}
+      </div>
+      <div className="sl-title__bar" />
+    </div>
+  );
+}
 
-      {slide.image_id && (
-        <img
-          className="slide__img"
-          src={imageUrl(documentId, slide.image_id)}
-          alt={slide.title}
-          loading="lazy"
-        />
-      )}
+function SectionSlide({ slide }: { slide: SlideSpec }) {
+  return (
+    <div className="sl sl--section">
+      <div className="sl-section__left">
+        <p className="sl-section__eyebrow">MODULE</p>
+        <h3 className="sl-section__title">{slide.title}</h3>
+      </div>
+      <div className="sl-section__divider" />
+      <div className="sl-section__right">
+        {slide.bullets.length > 0 && (
+          <>
+            <p className="sl-section__label">IN THIS SECTION</p>
+            <ol className="sl-section__list">
+              {slide.bullets.slice(0, 5).map((b, i) => <li key={i}>{b}</li>)}
+            </ol>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
 
-      {slide.bullets.length > 0 && (
-        <ul className="slide__bullets">
-          {slide.bullets.map((b, i) => (
-            <li key={i}>{b}</li>
-          ))}
+function ContentSlide({ slide }: { slide: SlideSpec }) {
+  return (
+    <div className="sl sl--content">
+      <div className="sl-content__accent" />
+      <div className="sl-content__body">
+        <h3 className="sl-content__title">{slide.title}</h3>
+        <div className="sl-content__rule" />
+        <ul className="sl-content__bullets">
+          {slide.bullets.map((b, i) => <li key={i}>{b}</li>)}
         </ul>
-      )}
+      </div>
+    </div>
+  );
+}
 
-      {slide.quiz && (
-        <div className="quiz">
-          <p className="quiz__q">{slide.quiz.question}</p>
-          <ol type="A" className="quiz__opts">
-            {slide.quiz.options.map((o, i) => (
-              <li key={i} className={i === slide.quiz!.correct_index ? "quiz__opt--correct" : ""}>
-                {o}
-              </li>
-            ))}
-          </ol>
-        </div>
-      )}
+function VisualSlide({ slide, documentId, isScreenshot }: { slide: SlideSpec; documentId: string; isScreenshot?: boolean }) {
+  return (
+    <div className="sl sl--visual">
+      <div className="sl-visual__header">
+        <h3 className="sl-visual__title">{slide.title}</h3>
+        {isScreenshot && <span className="sl-visual__badge">Screen</span>}
+      </div>
+      <div className="sl-visual__body">
+        <ul className="sl-visual__bullets">
+          {slide.bullets.map((b, i) => <li key={i}>{b}</li>)}
+        </ul>
+        {slide.image_id && (
+          <div className="sl-visual__img-wrap">
+            <img
+              src={imageUrl(documentId, slide.image_id)}
+              alt={slide.title}
+              className="sl-visual__img"
+              loading="lazy"
+            />
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}
 
-      {slide.speaker_notes && (
-        <details className="slide__notes">
-          <summary>Speaker notes</summary>
-          <p>{slide.speaker_notes}</p>
-        </details>
-      )}
-
-      {slide.source_pages.length > 0 && (
-        <div className="slide__source">Source: pages {slide.source_pages.join(", ")}</div>
+function QuizSlide({ slide }: { slide: SlideSpec }) {
+  const [selected, setSelected] = useState<number | null>(null);
+  const quiz = slide.quiz;
+  if (!quiz) return <ContentSlide slide={slide} />;
+  const letters = ["A", "B", "C", "D"];
+  return (
+    <div className="sl sl--quiz">
+      <div className="sl-quiz__header">
+        <span className="sl-quiz__eyebrow">KNOWLEDGE CHECK</span>
+        <p className="sl-quiz__question">{quiz.question}</p>
+      </div>
+      <div className="sl-quiz__options">
+        {quiz.options.map((opt, i) => {
+          const isCorrect = i === quiz.correct_index;
+          const isSelected = selected === i;
+          let cls = "sl-quiz__opt";
+          if (selected !== null) {
+            if (isCorrect) cls += " sl-quiz__opt--correct";
+            else if (isSelected) cls += " sl-quiz__opt--wrong";
+          }
+          return (
+            <button key={i} className={cls} onClick={() => setSelected(i)}>
+              <span className="sl-quiz__letter">{letters[i]}</span>
+              <span className="sl-quiz__opt-text">{opt}</span>
+              {selected !== null && isCorrect && <span className="sl-quiz__check">✓</span>}
+            </button>
+          );
+        })}
+      </div>
+      {selected !== null && (
+        <p className={`sl-quiz__feedback ${selected === quiz.correct_index ? "sl-quiz__feedback--ok" : "sl-quiz__feedback--err"}`}>
+          {selected === quiz.correct_index ? "Correct!" : `Correct answer: ${letters[quiz.correct_index]}`}
+        </p>
       )}
     </div>
   );
 }
 
-export function TrainingPreview({ documentId, slides }: Props) {
+function layoutLabel(layout: string): string {
+  const labels: Record<string, string> = {
+    title: "Title",
+    section: "Section",
+    content: "Content",
+    visual: "Visual",
+    screenshot: "Screen",
+    quiz: "Quiz",
+  };
+  return labels[layout] ?? layout;
+}
+
+function SlideCard({ slide, index, isActive, onClick }: {
+  slide: SlideSpec; index: number; isActive: boolean; onClick: () => void;
+}) {
   return (
-    <div>
-      <h3>Generated deck · {slides.length} slides</h3>
-      <div className="slide-grid">
-        {slides.map((slide, i) => (
-          <SlideCard key={slide.slide_id || i} documentId={documentId} slide={slide} index={i} />
-        ))}
+    <button
+      type="button"
+      className={`slide-thumb slide-thumb--${slide.layout}${isActive ? " slide-thumb--active" : ""}`}
+      onClick={onClick}
+      aria-current={isActive ? "true" : undefined}
+      aria-label={`Slide ${index + 1}: ${slide.title || "untitled"}`}
+    >
+      <div className="slide-thumb__header">
+        <span className="slide-thumb__num">{index + 1}</span>
+        <span className="slide-thumb__layout">{layoutLabel(slide.layout)}</span>
+      </div>
+      <p className="slide-thumb__title">{slide.title || "(untitled)"}</p>
+    </button>
+  );
+}
+
+export function TrainingPreview({ documentId, slides }: Props) {
+  const [active, setActive] = useState(0);
+  const current = slides[active];
+
+  function renderSlide(slide: SlideSpec) {
+    switch (slide.layout) {
+      case "title":      return <TitleSlide slide={slide} />;
+      case "section":    return <SectionSlide slide={slide} />;
+      case "visual":     return <VisualSlide slide={slide} documentId={documentId} />;
+      case "screenshot": return <VisualSlide slide={slide} documentId={documentId} isScreenshot />;
+      case "quiz":       return <QuizSlide slide={slide} />;
+      default:           return <ContentSlide slide={slide} />;
+    }
+  }
+
+  return (
+    <div className="deck-viewer">
+      <div className="deck-viewer__header">
+        <h3 className="deck-viewer__title">Preview — {slides.length} slides</h3>
+        <div className="deck-viewer__nav">
+          <button className="btn" onClick={() => setActive(Math.max(0, active - 1))} disabled={active === 0}>‹</button>
+          <span className="deck-viewer__pos">{active + 1} / {slides.length}</span>
+          <button className="btn" onClick={() => setActive(Math.min(slides.length - 1, active + 1))} disabled={active === slides.length - 1}>›</button>
+        </div>
+      </div>
+
+      <div className="deck-viewer__body">
+        {/* Thumbnail strip */}
+        <div className="deck-viewer__strip">
+          {slides.map((slide, i) => (
+            <SlideCard key={slide.slide_id || i} slide={slide} index={i}
+              isActive={i === active} onClick={() => setActive(i)} />
+          ))}
+        </div>
+
+        {/* Main slide view */}
+        <div className="deck-viewer__main">
+          <div className="deck-viewer__slide-wrap">
+            {renderSlide(current)}
+          </div>
+
+          {/* Speaker notes */}
+          {current.speaker_notes && (
+            <div className="deck-viewer__notes">
+              <span className="deck-viewer__notes-label">Speaker notes</span>
+              <p>{current.speaker_notes}</p>
+            </div>
+          )}
+
+          {current.source_pages?.length > 0 && (
+            <p className="deck-viewer__source">Source: pages {current.source_pages.join(", ")}</p>
+          )}
+        </div>
       </div>
     </div>
   );

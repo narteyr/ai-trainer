@@ -20,40 +20,36 @@ export function JobPage() {
         if (!active) return;
         setJob(data);
         if (data.status === "completed") {
-          setTimeout(() => navigate(`/review/${jobId}`), 600);
+          setTimeout(() => navigate(`/review/${jobId}`), 1200);
           return;
         }
         if (data.status === "failed") return;
         timer = window.setTimeout(poll, 1200);
       } catch (e) {
-        if (active) setError(e instanceof Error ? e.message : "Failed to load job.");
+        if (active) setError(e instanceof Error ? e.message : "Failed to connect to pipeline.");
       }
     }
     poll();
-    return () => {
-      active = false;
-      window.clearTimeout(timer);
-    };
+    return () => { active = false; window.clearTimeout(timer); };
   }, [jobId, navigate]);
 
   return (
-    <div className="page page--narrow">
-      <header className="hero">
-        <h1>Generating training…</h1>
-        <p className="muted">Job {jobId}</p>
-      </header>
-      <section className="card">
-        {error ? (
-          <div className="alert alert--error">{error}</div>
-        ) : (
-          <ProcessingStatus job={job} />
-        )}
-      </section>
-      <div className="actions">
-        <button className="btn" onClick={() => navigate("/")}>
-          ← Start over
-        </button>
+    <div className="job-page">
+      <div className="job-page__header">
+        <div>
+          <h1 className="job-page__title">Building your training deck</h1>
+          <p className="muted">Sit back — the AI is reading, analyzing and authoring your content.</p>
+        </div>
+        <button className="btn" onClick={() => navigate("/")}>✕ Cancel</button>
       </div>
+
+      {error ? (
+        <div className="alert alert--error" style={{ maxWidth: 720, margin: "32px auto" }}>
+          Could not reach the backend: {error}
+        </div>
+      ) : (
+        <ProcessingStatus job={job} />
+      )}
     </div>
   );
 }

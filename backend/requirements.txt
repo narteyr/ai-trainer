@@ -11,3 +11,6 @@ python-pptx>=0.6.23
 pillow>=10.3
 httpx>=0.27
 tenacity>=8.3
+litellm>=1.55
+instructor>=1.7
+mistralai>=1.0

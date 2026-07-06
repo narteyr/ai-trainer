@@ -8,13 +8,14 @@ from ..graph.state import TrainingState
 from ..schemas.document import ParsedDocument
 from ..schemas.job import JobStatus
 from ..schemas.slide import TrainingDeck
-from ..services import annotation_service, job_service, model_service, storage_service
+from ..services import annotation_service, job_service, model_service, storage_service, token_usage
 from ..utils.logging import get_logger
 
 logger = get_logger(__name__)
 
 
 def plan_annotations(state: TrainingState) -> TrainingState:
+    token_usage.set_stage_context("plan_annotations")
     job_service.update_status(state["job_id"], JobStatus.generating_annotations)
     deck = TrainingDeck(**state["deck"])
     parsed = ParsedDocument(**state["parsed"])
@@ -33,7 +34,7 @@ def plan_annotations(state: TrainingState) -> TrainingState:
         if slide.source_pages:
             page = page_by_number.get(slide.source_pages[0])
 
-        annotations = model_service.plan_annotations(slide, page)
+        annotations = model_service.plan_annotations(slide, page, image_path=source_path)
         slide.annotations = annotations
 
         annotated_id = f"{slide.image_id}_annotated"

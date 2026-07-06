@@ -12,6 +12,7 @@ class JobStatus(str, Enum):
     ingesting = "ingesting"
     analyzing_sources = "analyzing_sources"
     planning_training = "planning_training"
+    retrieving_context = "retrieving_context"
     generating_content = "generating_content"
     generating_annotations = "generating_annotations"
     validating = "validating"
@@ -48,3 +49,9 @@ class JobStatusResponse(BaseModel):
     error: str | None = None
     has_output: bool = False
     output_filename: str | None = None
+    token_usage: dict | None = None
+    # Convenience flat fields derived from token_usage for quick dashboard reads
+    total_cost_usd: float | None = None
+    ocr_pages: int | None = None
+    # Live page-extraction feed (last N events from the ring buffer)
+    page_events: list[dict] = []

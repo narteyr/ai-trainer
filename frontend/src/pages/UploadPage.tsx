@@ -2,8 +2,10 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileUploader } from "../components/FileUploader";
 import { GenerationForm, type GenerationFormValue } from "../components/GenerationForm";
-import { createJob, getConfig, uploadDocument } from "../api/trainingApi";
+import { createJob, getConfig, outputUrl, uploadDocument } from "../api/trainingApi";
+import { clearHistory, getHistory, removeHistory } from "../hooks/useJobHistory";
 import type { GenerationConfig } from "../types/training";
+import type { HistoryEntry } from "../hooks/useJobHistory";
 
 const DEFAULT_FORM: GenerationFormValue = {
   audience: "Contract Center key users",
@@ -12,6 +14,62 @@ const DEFAULT_FORM: GenerationFormValue = {
   usePageRange: false,
   pageRange: { start: 1, end: 10 },
 };
+
+function formatDate(iso: string) {
+  const d = new Date(iso);
+  return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
+    + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+}
+
+function RecentJobs() {
+  const navigate = useNavigate();
+  const [history, setHistory] = useState<HistoryEntry[]>(() => getHistory());
+
+  function remove(jobId: string) {
+    removeHistory(jobId);
+    setHistory(getHistory());
+  }
+
+  function clear() {
+    clearHistory();
+    setHistory([]);
+  }
+
+  if (history.length === 0) return null;
+
+  return (
+    <section className="recent-jobs">
+      <div className="recent-jobs__header">
+        <h3 className="recent-jobs__title">Recent generations</h3>
+        <button className="recent-jobs__clear" onClick={clear}>Clear all</button>
+      </div>
+      <ul className="recent-jobs__list">
+        {history.map((entry) => (
+          <li key={entry.jobId} className="recent-job">
+            <div className="recent-job__info">
+              <span className="recent-job__title">{entry.title}</span>
+              <span className="recent-job__meta">
+                {formatDate(entry.savedAt)}
+                {entry.pages != null && ` · ${entry.pages} pages`}
+                {entry.slides != null && ` · ${entry.slides} slides`}
+                {entry.cost != null && ` · $${entry.cost.toFixed(4)}`}
+              </span>
+            </div>
+            <div className="recent-job__actions">
+              <button className="btn" onClick={() => navigate(`/review/${entry.jobId}`)}>
+                Open
+              </button>
+              <a className="btn" href={outputUrl(entry.jobId)} download>
+                ↓ PPTX
+              </a>
+              <button className="recent-job__remove" onClick={() => remove(entry.jobId)} title="Remove">✕</button>
+            </div>
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 export function UploadPage() {
   const navigate = useNavigate();
@@ -64,7 +122,9 @@ export function UploadPage() {
           <span className={`badge ${config.mock_mode ? "badge--warn" : "badge--ok"}`}>
             {config.mock_mode
               ? "Model: MOCK mode (no API key set)"
-              : `Model: ${config.provider} · ${config.model_name}`}
+              : `Model: ${config.api_style} · ${config.model_name}${
+                  config.vision_enabled ? " · vision" : ""
+                }`}
           </span>
         )}
       </header>
@@ -88,6 +148,8 @@ export function UploadPage() {
           {busy ? "Starting…" : "Generate training →"}
         </button>
       </div>
+
+      <RecentJobs />
     </div>
   );
 }

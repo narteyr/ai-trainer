@@ -20,6 +20,7 @@ class ParsedPage(BaseModel):
     page_number: int
     title: str = ""
     text: list[str] = Field(default_factory=list)
+    markdown: str = ""  # Rich structured content from OCR (headings, tables, lists)
     speaker_notes: list[str] = Field(default_factory=list)
     image_ids: list[str] = Field(default_factory=list)
 

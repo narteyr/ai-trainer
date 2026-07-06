@@ -1,7 +1,7 @@
 """Assemble and run the LangGraph training-generation workflow.
 
-START → ingest_document → analyze_sources → plan_training → generate_content
-      → plan_annotations → validate_content
+START → ingest_document → analyze_sources → plan_training → retrieve_context
+      → generate_content → plan_annotations → validate_content
             ├── valid   → render_pptx → END
             └── invalid → repair_content → validate_content → ...
 """
@@ -19,6 +19,7 @@ from ..nodes.plan_annotations import plan_annotations
 from ..nodes.plan_training import plan_training
 from ..nodes.render_pptx import render_pptx
 from ..nodes.repair_content import repair_content
+from ..nodes.retrieve_context import retrieve_context
 from ..nodes.validate_content import validate_content
 from ..schemas.job import JobRequest, JobStatus
 from ..services import job_service
@@ -36,6 +37,7 @@ def build_workflow():
     graph.add_node("ingest_document", ingest_document)
     graph.add_node("analyze_sources", analyze_sources)
     graph.add_node("plan_training", plan_training)
+    graph.add_node("retrieve_context", retrieve_context)
     graph.add_node("generate_content", generate_content)
     graph.add_node("plan_annotations", plan_annotations)
     graph.add_node("validate_content", validate_content)
@@ -45,7 +47,8 @@ def build_workflow():
     graph.add_edge(START, "ingest_document")
     graph.add_edge("ingest_document", "analyze_sources")
     graph.add_edge("analyze_sources", "plan_training")
-    graph.add_edge("plan_training", "generate_content")
+    graph.add_edge("plan_training", "retrieve_context")
+    graph.add_edge("retrieve_context", "generate_content")
     graph.add_edge("generate_content", "plan_annotations")
     graph.add_edge("plan_annotations", "validate_content")
     graph.add_conditional_edges(
@@ -61,7 +64,10 @@ def build_workflow():
 
 def run_job(job_id: str, request: JobRequest) -> None:
     """Execute the workflow for a job. Intended to run in a background task."""
+    from ..services import token_usage
+
     workflow = build_workflow()
+    token_usage.set_job_context(job_id)
     initial: TrainingState = {
         "job_id": job_id,
         "document_id": request.document_id,
@@ -78,3 +84,5 @@ def run_job(job_id: str, request: JobRequest) -> None:
     except Exception as exc:  # noqa: BLE001
         logger.exception("Workflow failed for job %s", job_id)
         job_service.set_error(job_id, str(exc))
+    finally:
+        token_usage.set_job_context(None)

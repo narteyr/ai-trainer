@@ -6,11 +6,12 @@ from ..graph.state import TrainingState
 from ..schemas.job import JobStatus
 from ..schemas.slide import TrainingDeck
 from ..schemas.validation import ValidationIssue, ValidationResult
-from ..services import job_service, model_service
+from ..services import job_service, model_service, token_usage
 
 
 def repair_content(state: TrainingState) -> TrainingState:
     attempts = state.get("repair_attempts", 0) + 1
+    token_usage.set_stage_context("repair")
     job_service.update_status(
         state["job_id"],
         JobStatus.repairing,

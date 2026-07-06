@@ -2,13 +2,22 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+# Load .env into os.environ BEFORE any other imports so LiteLLM and other
+# libraries that read os.environ directly pick up the keys.
+load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .api.routes import assets, documents, generation, jobs
 from .config import get_settings
-from .utils.logging import get_logger
+from .utils.logging import configure_logging_from_settings, get_logger
 
+configure_logging_from_settings()
 logger = get_logger(__name__)
 settings = get_settings()
 
@@ -45,5 +54,5 @@ async def health() -> dict:
 @app.on_event("startup")
 async def on_startup() -> None:
     settings.ensure_dirs()
-    mode = "MOCK" if settings.use_mock_model else f"{settings.model_provider}:{settings.model_name}"
+    mode = "MOCK" if settings.use_mock_model else f"litellm:{settings.model_name}"
     logger.info("AI Training Platform API started (model mode: %s)", mode)

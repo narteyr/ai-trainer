@@ -53,28 +53,54 @@ python -m venv .venv
 
 pip install -r requirements.txt
 copy .env.example .env   # then edit if you have a model API key
-uvicorn app.main:app --reload --port 8000
+# IMPORTANT: only watch the app/ folder, not .venv (avoids an endless reload loop,
+# especially on OneDrive-synced paths). Use --reload-dir app:
+uvicorn app.main:app --reload --reload-dir app --port 8000
+
+# Or, if you don't need hot-reload, just run without it:
+# uvicorn app.main:app --port 8000
 ```
 
 The backend runs in **mock model mode** out of the box (no API key required), so you can
-test the full pipeline immediately. To use a real model, set the variables in `backend/.env`:
+test the full pipeline immediately.
+
+### Provider-agnostic model layer
+
+The backend is **not tied to any vendor**. It talks to any **OpenAI-compatible
+`/chat/completions` endpoint**, so each team/department points it at whatever model they
+are approved to use — OpenAI, Azure OpenAI, an internal LLM gateway, or a self-hosted
+model (vLLM, Ollama, LiteLLM, Groq, OpenRouter, …) — purely via `backend/.env`, with no
+code changes. See `backend/.env.example` for ready-to-copy blocks.
 
 ```
-MODEL_PROVIDER=openai            # openai-compatible chat completions
-MODEL_API_KEY=sk-...
+# OpenAI
+MODEL_API_STYLE=openai
+MODEL_API_KEY=...
 MODEL_BASE_URL=https://api.openai.com/v1
 MODEL_NAME=gpt-4o-mini
-```
 
-Azure OpenAI example:
-
-```
-MODEL_PROVIDER=azure
+# Azure OpenAI
+MODEL_API_STYLE=azure
 MODEL_API_KEY=<azure-key>
 MODEL_BASE_URL=https://<resource>.openai.azure.com/openai/deployments/<deployment>
-MODEL_API_VERSION=2024-08-01-preview
 MODEL_NAME=<deployment>
+MODEL_API_VERSION=2024-08-01-preview
+
+# Internal gateway / self-hosted
+MODEL_API_STYLE=openai
+MODEL_API_KEY=...
+MODEL_BASE_URL=https://llm-gateway.internal/v1
+MODEL_NAME=<your-model>
+MODEL_AUTH_HEADER=Authorization      # or x-api-key, etc.
+MODEL_EXTRA_HEADERS={"X-Team":"contract-center"}
 ```
+
+Set `MODEL_SUPPORTS_VISION=false` for text-only endpoints. When vision **is** enabled,
+source analysis runs **per page with vision** — each slide's rendered screenshot is sent
+to the model so it can read on-screen fields, buttons and validation messages (not just
+the sparse extracted text), and annotation callouts are placed by the vision model. Page
+count sent to the model is capped (`MAX_VISION_PAGES`) for cost control; use the
+page-range selector to focus a run.
 
 ### 2. Frontend
 

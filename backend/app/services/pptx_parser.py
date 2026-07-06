@@ -1,19 +1,26 @@
-"""PPTX parsing via python-pptx: extract slide text, notes and embedded images."""
+"""PPTX parsing: extract slide text, notes, and all embedded images."""
 
 from __future__ import annotations
 
+import subprocess
 from pathlib import Path
 
 from pptx import Presentation
+from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.util import Emu
 
 from ..schemas.document import DocumentImage, ParsedDocument, ParsedPage
 from ..utils import ids
 from ..utils.logging import get_logger
+from ..utils.text import clean_lines
 from . import storage_service
 
 logger = get_logger(__name__)
 
+
+# ---------------------------------------------------------------------------
+# Shape traversal helpers
+# ---------------------------------------------------------------------------
 
 def _shape_text(shape) -> list[str]:
     out: list[str] = []
@@ -24,6 +31,113 @@ def _shape_text(shape) -> list[str]:
                 out.append(txt)
     return out
 
+
+def _extract_images_from_shape(
+    shape,
+    document_id: str,
+    page_number: int,
+    images: list[DocumentImage],
+    image_ids: list[str],
+) -> None:
+    """Recursively extract images from any shape type, including groups."""
+    shape_type = getattr(shape, "shape_type", None)
+
+    # Grouped shapes: recurse into each member
+    if shape_type == MSO_SHAPE_TYPE.GROUP:
+        for child in shape.shapes:
+            _extract_images_from_shape(child, document_id, page_number, images, image_ids)
+        return
+
+    # Classic embedded picture (PICTURE placeholder or inline image)
+    if shape_type == MSO_SHAPE_TYPE.PICTURE or shape.shape_type == 13:
+        try:
+            image = shape.image
+            img_id = ids.image_id()
+            ext = image.ext or "png"
+            out_path = storage_service.image_path(document_id, img_id, ext)
+            out_path.write_bytes(image.blob)
+            w = int(Emu(shape.width).inches * 96) if shape.width else 0
+            h = int(Emu(shape.height).inches * 96) if shape.height else 0
+            images.append(DocumentImage(
+                image_id=img_id,
+                page_number=page_number,
+                path=str(out_path),
+                width=w,
+                height=h,
+                kind="embedded",
+            ))
+            image_ids.append(img_id)
+            return
+        except Exception as exc:
+            logger.warning("Failed to extract PICTURE on slide %d: %s", page_number, exc)
+
+    # Shapes with image fill (background image fills, decorative shapes)
+    try:
+        fill = shape.fill
+        if fill and fill.type is not None:
+            if hasattr(fill, "_fill") and hasattr(fill._fill, "blipFill"):
+                blip_fill = fill._fill.blipFill
+                if blip_fill is not None:
+                    rId = blip_fill.blip.rId if hasattr(blip_fill, "blip") else None
+                    if rId and hasattr(shape.part, "related_parts"):
+                        part = shape.part.related_parts.get(rId)
+                        if part is not None:
+                            img_id = ids.image_id()
+                            ext = part.partname.split(".")[-1] or "png"
+                            out_path = storage_service.image_path(document_id, img_id, ext)
+                            out_path.write_bytes(part.blob)
+                            images.append(DocumentImage(
+                                image_id=img_id,
+                                page_number=page_number,
+                                path=str(out_path),
+                                kind="fill",
+                            ))
+                            image_ids.append(img_id)
+    except Exception:  # noqa: BLE001
+        pass  # fill image extraction is best-effort
+
+
+def _extract_table_text(shape) -> list[str]:
+    """Extract text from table cells preserving row structure."""
+    lines: list[str] = []
+    if not shape.has_table:
+        return lines
+    for row in shape.table.rows:
+        cells = [cell.text.strip() for cell in row.cells if cell.text.strip()]
+        if cells:
+            lines.append(" | ".join(cells))
+    return lines
+
+
+# ---------------------------------------------------------------------------
+# LibreOffice slide rendering (optional — enables full visual capture)
+# ---------------------------------------------------------------------------
+
+def _try_libreoffice_render(pptx_path: Path, output_dir: Path) -> list[Path]:
+    """Convert PPTX to per-slide PNGs via LibreOffice. Returns [] if unavailable."""
+    try:
+        result = subprocess.run(
+            [
+                "soffice", "--headless", "--convert-to", "png",
+                "--outdir", str(output_dir), str(pptx_path),
+            ],
+            capture_output=True,
+            timeout=120,
+        )
+        if result.returncode != 0:
+            return []
+        # LibreOffice names outputs like "filename.png" for single-page,
+        # or "filename1.png", "filename2.png" etc. for multi-page.
+        stem = pptx_path.stem
+        renders = sorted(output_dir.glob(f"{stem}*.png"))
+        return renders
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return []
+
+
+# ---------------------------------------------------------------------------
+# Public entry point
+# ---------------------------------------------------------------------------
 
 def parse_pptx(
     document_id: str,
@@ -40,6 +154,17 @@ def parse_pptx(
         start = max(1, page_range[0])
         end = min(total, page_range[1])
 
+    # Attempt LibreOffice rendering for full visual captures (SmartArt, diagrams, etc.)
+    render_dir = storage_service.image_dir(document_id)
+    slide_renders = _try_libreoffice_render(pptx_path, render_dir)
+    render_by_index: dict[int, Path] = {}
+    if slide_renders:
+        logger.info("LibreOffice rendered %d slide images for %s", len(slide_renders), document_id)
+        for i, path in enumerate(slide_renders):
+            render_by_index[i] = path  # 0-based
+    else:
+        logger.debug("LibreOffice not available; skipping full-slide renders for %s", document_id)
+
     pages: list[ParsedPage] = []
     images: list[DocumentImage] = []
 
@@ -51,34 +176,37 @@ def parse_pptx(
         image_ids: list[str] = []
 
         for shape in slide.shapes:
-            # title
+            # Title shape
             if shape == slide.shapes.title and shape.has_text_frame:
                 title = shape.text_frame.text.strip()
                 continue
-            # text
-            for line in _shape_text(shape):
-                body.append(line)
-            # embedded picture
-            if shape.shape_type == 13:  # PICTURE
-                try:
-                    image = shape.image
-                    img_id = ids.image_id()
-                    ext = image.ext or "png"
-                    out_path = storage_service.image_path(document_id, img_id, ext)
-                    out_path.write_bytes(image.blob)
-                    images.append(
-                        DocumentImage(
-                            image_id=img_id,
-                            page_number=page_number,
-                            path=str(out_path),
-                            width=int(Emu(shape.width).inches * 96) if shape.width else 0,
-                            height=int(Emu(shape.height).inches * 96) if shape.height else 0,
-                            kind="embedded",
-                        )
-                    )
-                    image_ids.append(img_id)
-                except Exception as exc:  # noqa: BLE001
-                    logger.warning("Failed to extract image on slide %d: %s", page_number, exc)
+
+            # Table — extract cell text
+            if shape.has_table:
+                body.extend(_extract_table_text(shape))
+                continue
+
+            # Regular text shapes
+            body.extend(_shape_text(shape))
+
+            # Image extraction (handles groups, fills, and embedded pictures)
+            _extract_images_from_shape(shape, document_id, page_number, images, image_ids)
+
+        # If LibreOffice rendered this slide, add its full-slide PNG as the first image
+        # so the LLM gets a complete visual of the slide (captures SmartArt, diagrams, etc.)
+        if idx in render_by_index:
+            render_path = render_by_index[idx]
+            render_id = ids.image_id()
+            dest = storage_service.image_path(document_id, render_id, "png")
+            dest.write_bytes(render_path.read_bytes())
+            images.append(DocumentImage(
+                image_id=render_id,
+                page_number=page_number,
+                path=str(dest),
+                kind="slide_render",
+            ))
+            # Prepend so it's the primary visual reference
+            image_ids = [render_id] + image_ids
 
         notes: list[str] = []
         if slide.has_notes_slide:
@@ -89,13 +217,17 @@ def parse_pptx(
             ParsedPage(
                 page_number=page_number,
                 title=title,
-                text=body,
-                speaker_notes=notes,
+                text=clean_lines(body),
+                markdown="",
+                speaker_notes=clean_lines(notes),
                 image_ids=image_ids,
             )
         )
 
-    logger.info("Parsed PPTX %s: %d slides (range %d-%d)", document_id, len(pages), start, end)
+    logger.info(
+        "Parsed PPTX %s: %d slides, %d images (range %d-%d)",
+        document_id, len(pages), len(images), start, end,
+    )
     return ParsedDocument(
         document_id=document_id,
         doc_type="pptx",

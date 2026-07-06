@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from ..graph.state import TrainingState
 from ..schemas.job import JobStatus
-from ..services import document_service, job_service, storage_service
+from ..services import document_service, job_service, storage_service, token_usage
 from ..utils.logging import get_logger
 
 logger = get_logger(__name__)
@@ -13,6 +13,7 @@ logger = get_logger(__name__)
 def ingest_document(state: TrainingState) -> TrainingState:
     job_id = state["job_id"]
     document_id = state["document_id"]
+    token_usage.set_stage_context("ingest")
     job_service.update_status(job_id, JobStatus.ingesting)
 
     page_range = None

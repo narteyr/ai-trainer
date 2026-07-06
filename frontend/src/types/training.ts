@@ -28,6 +28,7 @@ export type JobStatus =
   | "ingesting"
   | "analyzing_sources"
   | "planning_training"
+  | "retrieving_context"
   | "generating_content"
   | "generating_annotations"
   | "validating"
@@ -35,6 +36,24 @@ export type JobStatus =
   | "rendering"
   | "completed"
   | "failed";
+
+export interface TokenUsage {
+  prompt_tokens: number;
+  completion_tokens: number;
+  total_tokens: number;
+  api_calls: number;
+  estimated_cost_usd?: number | null;
+  total_cost_usd?: number | null;
+  ocr_pages?: number | null;
+  by_model?: Record<
+    string,
+    { prompt_tokens: number; completion_tokens: number; api_calls: number }
+  >;
+  by_stage?: Record<
+    string,
+    { prompt_tokens?: number; completion_tokens?: number; api_calls?: number; cost_usd?: number }
+  >;
+}
 
 export interface JobStatusResponse {
   job_id: string;
@@ -45,6 +64,27 @@ export interface JobStatusResponse {
   error?: string | null;
   has_output: boolean;
   output_filename?: string | null;
+  token_usage?: TokenUsage | null;
+  total_cost_usd?: number | null;
+  ocr_pages?: number | null;
+  page_events?: PageEvent[];
+}
+
+export interface PageEvent {
+  stage: "ingest" | "analyze";
+  page: number;
+  total: number;
+  title: string;
+  ts: string;
+  // ingest-specific
+  words?: number;
+  images?: number;
+  image_id?: string;
+  image_kind?: "embedded" | "page_render";
+  // analyze-specific
+  facts?: number;
+  kinds?: string[];
+  total_so_far?: number;
 }
 
 export interface QuizQuestion {
@@ -110,7 +150,8 @@ export interface JobPreview {
 
 export interface GenerationConfig {
   mock_mode: boolean;
-  provider: string;
+  api_style: string;
   model_name: string | null;
+  vision_enabled: boolean;
   supported_outputs: string[];
 }

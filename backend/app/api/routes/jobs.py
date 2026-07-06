@@ -30,6 +30,7 @@ async def get_job(job_id: str) -> JobStatusResponse:
     record = job_service.get_job(job_id)
     if not record:
         raise HTTPException(status_code=404, detail="Job not found")
+    tu = record.get("token_usage") or {}
     return JobStatusResponse(
         job_id=record["job_id"],
         document_id=record["document_id"],
@@ -39,6 +40,10 @@ async def get_job(job_id: str) -> JobStatusResponse:
         error=record.get("error"),
         has_output=record.get("has_output", False),
         output_filename=record.get("output_filename"),
+        token_usage=tu or None,
+        total_cost_usd=tu.get("total_cost_usd"),
+        ocr_pages=tu.get("ocr_pages"),
+        page_events=record.get("page_events", []),
     )
 
 
