@@ -1,0 +1,80 @@
+"""Assemble and run the LangGraph training-generation workflow.
+
+START → ingest_document → analyze_sources → plan_training → generate_content
+      → plan_annotations → validate_content
+            ├── valid   → render_pptx → END
+            └── invalid → repair_content → validate_content → ...
+"""
+
+from __future__ import annotations
+
+from functools import lru_cache
+
+from langgraph.graph import END, START, StateGraph
+
+from ..nodes.analyze_sources import analyze_sources
+from ..nodes.generate_content import generate_content
+from ..nodes.ingest_document import ingest_document
+from ..nodes.plan_annotations import plan_annotations
+from ..nodes.plan_training import plan_training
+from ..nodes.render_pptx import render_pptx
+from ..nodes.repair_content import repair_content
+from ..nodes.validate_content import validate_content
+from ..schemas.job import JobRequest, JobStatus
+from ..services import job_service
+from ..utils.logging import get_logger
+from .routing import route_after_validation
+from .state import TrainingState
+
+logger = get_logger(__name__)
+
+
+@lru_cache
+def build_workflow():
+    graph = StateGraph(TrainingState)
+
+    graph.add_node("ingest_document", ingest_document)
+    graph.add_node("analyze_sources", analyze_sources)
+    graph.add_node("plan_training", plan_training)
+    graph.add_node("generate_content", generate_content)
+    graph.add_node("plan_annotations", plan_annotations)
+    graph.add_node("validate_content", validate_content)
+    graph.add_node("repair_content", repair_content)
+    graph.add_node("render_pptx", render_pptx)
+
+    graph.add_edge(START, "ingest_document")
+    graph.add_edge("ingest_document", "analyze_sources")
+    graph.add_edge("analyze_sources", "plan_training")
+    graph.add_edge("plan_training", "generate_content")
+    graph.add_edge("generate_content", "plan_annotations")
+    graph.add_edge("plan_annotations", "validate_content")
+    graph.add_conditional_edges(
+        "validate_content",
+        route_after_validation,
+        {"repair": "repair_content", "render": "render_pptx"},
+    )
+    graph.add_edge("repair_content", "validate_content")
+    graph.add_edge("render_pptx", END)
+
+    return graph.compile()
+
+
+def run_job(job_id: str, request: JobRequest) -> None:
+    """Execute the workflow for a job. Intended to run in a background task."""
+    workflow = build_workflow()
+    initial: TrainingState = {
+        "job_id": job_id,
+        "document_id": request.document_id,
+        "audience": request.audience,
+        "training_goal": request.training_goal,
+        "outputs": request.outputs,
+        "page_range": request.page_range.model_dump() if request.page_range else None,
+        "repair_attempts": 0,
+        "max_repair_attempts": 2,
+    }
+    try:
+        # recursion_limit gives room for the validate/repair loop
+        workflow.invoke(initial, config={"recursion_limit": 50})
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Workflow failed for job %s", job_id)
+        job_service.set_error(job_id, str(exc))
