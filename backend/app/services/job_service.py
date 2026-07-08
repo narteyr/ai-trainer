@@ -107,6 +107,14 @@ def set_preview(job_id: str, preview: dict[str, Any]) -> None:
     _save(record)
 
 
+def set_course(job_id: str, course_id: str) -> None:
+    record = get_job(job_id)
+    if not record:
+        return
+    record["course_id"] = course_id
+    _save(record)
+
+
 def set_output(job_id: str, output_path: str, filename: str) -> None:
     record = get_job(job_id)
     if not record:

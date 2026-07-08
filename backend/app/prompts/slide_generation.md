@@ -27,7 +27,9 @@ Available layouts — pick whichever serves the content:
 
 The only rules:
 - Every slide must be grounded in the provided relevant_facts for that module. Never invent content.
-- Set source_pages on every slide.
+- Set source_pages on every slide — cite the exact source page number(s) from relevant_facts
+  that the slide content came from. A slide without source_pages cannot show its source
+  slide as evidence to the learner, so never leave it empty.
 - Do not generate quiz slides (handled separately).
 - When a slide covers a diagram, process flow, architecture, or UI screen: set layout "visual"
   or "screenshot" AND set image_id to the image_id from that module's image_catalog that best

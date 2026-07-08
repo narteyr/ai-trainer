@@ -20,7 +20,8 @@ export function JobPage() {
         if (!active) return;
         setJob(data);
         if (data.status === "completed") {
-          setTimeout(() => navigate(`/review/${jobId}`), 1200);
+          const dest = data.course_id ? `/course/${data.course_id}` : `/review/${jobId}`;
+          setTimeout(() => navigate(dest), 1200);
           return;
         }
         if (data.status === "failed") return;
@@ -37,7 +38,7 @@ export function JobPage() {
     <div className="job-page">
       <div className="job-page__header">
         <div>
-          <h1 className="job-page__title">Building your training deck</h1>
+          <h1 className="job-page__title">Building your training course</h1>
           <p className="muted">Sit back — the AI is reading, analyzing and authoring your content.</p>
         </div>
         <button className="btn" onClick={() => navigate("/")}>✕ Cancel</button>

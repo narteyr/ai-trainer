@@ -113,25 +113,60 @@ def _extract_table_text(shape) -> list[str]:
 # LibreOffice slide rendering (optional — enables full visual capture)
 # ---------------------------------------------------------------------------
 
+_SOFFICE_CANDIDATES = (
+    "soffice",
+    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
+    "/usr/bin/soffice",
+    "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
+)
+
+
+def _find_soffice() -> str | None:
+    import shutil
+    for candidate in _SOFFICE_CANDIDATES:
+        found = shutil.which(candidate) or (candidate if Path(candidate).exists() else None)
+        if found:
+            return found
+    return None
+
+
 def _try_libreoffice_render(pptx_path: Path, output_dir: Path) -> list[Path]:
-    """Convert PPTX to per-slide PNGs via LibreOffice. Returns [] if unavailable."""
+    """Render every slide to a PNG via LibreOffice → PDF → PyMuPDF.
+
+    Direct `--convert-to png` only exports the first slide in most LibreOffice
+    builds, so we convert to PDF and rasterize each page instead. Returns []
+    when LibreOffice is unavailable or conversion fails.
+    """
+    soffice = _find_soffice()
+    if not soffice:
+        return []
     try:
         result = subprocess.run(
-            [
-                "soffice", "--headless", "--convert-to", "png",
-                "--outdir", str(output_dir), str(pptx_path),
-            ],
+            [soffice, "--headless", "--convert-to", "pdf",
+             "--outdir", str(output_dir), str(pptx_path)],
             capture_output=True,
-            timeout=120,
+            timeout=180,
         )
         if result.returncode != 0:
+            logger.warning("LibreOffice PDF conversion failed: %s", result.stderr[-300:])
             return []
-        # LibreOffice names outputs like "filename.png" for single-page,
-        # or "filename1.png", "filename2.png" etc. for multi-page.
-        stem = pptx_path.stem
-        renders = sorted(output_dir.glob(f"{stem}*.png"))
+        pdf_path = output_dir / f"{pptx_path.stem}.pdf"
+        if not pdf_path.exists():
+            return []
+
+        import fitz  # PyMuPDF, already required by the PDF parser
+
+        renders: list[Path] = []
+        with fitz.open(pdf_path) as doc:
+            for i, page in enumerate(doc):
+                pix = page.get_pixmap(dpi=144)
+                out = output_dir / f"{pptx_path.stem}_slide_{i + 1:03d}.png"
+                pix.save(str(out))
+                renders.append(out)
+        pdf_path.unlink(missing_ok=True)
         return renders
-    except (FileNotFoundError, subprocess.TimeoutExpired):
+    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
+        logger.warning("LibreOffice render unavailable: %s", exc)
         return []
 
 

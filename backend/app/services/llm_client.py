@@ -129,6 +129,38 @@ def _map_errors(exc: Exception) -> Exception:
 
 
 @retry(
+    stop=stop_after_attempt(4),
+    wait=wait_exponential(min=2, max=30),
+    retry=retry_if_not_exception_type(ModelAuthError),
+    reraise=True,
+)
+def complete_with_tools(
+    messages: list[dict],
+    tools: list[dict],
+    *,
+    model: str | None = None,
+    temperature: float | None = None,
+):
+    """One raw completion with function-calling enabled.
+
+    Returns the assistant message object (may carry .tool_calls). The caller
+    owns the agent loop: executing tools, appending results, and re-calling.
+    """
+    kwargs = _litellm_kwargs(model=model, temperature=temperature)
+    kwargs["messages"] = messages
+    kwargs["tools"] = tools
+    try:
+        response = completion(**kwargs)
+    except Exception as exc:  # noqa: BLE001
+        mapped = _map_errors(exc)
+        if isinstance(mapped, RateLimitError):
+            time.sleep(2)
+        raise mapped from exc
+    _record_usage(response, kwargs.get("model"))
+    return response.choices[0].message
+
+
+@retry(
     stop=stop_after_attempt(6),
     wait=wait_exponential(min=2, max=60),
     retry=retry_if_not_exception_type(ModelAuthError),

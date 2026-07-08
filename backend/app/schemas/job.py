@@ -49,6 +49,7 @@ class JobStatusResponse(BaseModel):
     error: str | None = None
     has_output: bool = False
     output_filename: str | None = None
+    course_id: str | None = None
     token_usage: dict | None = None
     # Convenience flat fields derived from token_usage for quick dashboard reads
     total_cost_usd: float | None = None

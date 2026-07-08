@@ -2,8 +2,11 @@
 
 START → ingest_document → analyze_sources → plan_training → retrieve_context
       → generate_content → plan_annotations → validate_content
-            ├── valid   → render_pptx → END
+            ├── valid   → render_course → END
             └── invalid → repair_content → validate_content → ...
+
+render_course produces the course-player JSON (the primary deliverable).
+PPTX is rendered on demand via the courses export endpoint.
 """
 
 from __future__ import annotations
@@ -17,7 +20,7 @@ from ..nodes.generate_content import generate_content
 from ..nodes.ingest_document import ingest_document
 from ..nodes.plan_annotations import plan_annotations
 from ..nodes.plan_training import plan_training
-from ..nodes.render_pptx import render_pptx
+from ..nodes.render_course import render_course
 from ..nodes.repair_content import repair_content
 from ..nodes.retrieve_context import retrieve_context
 from ..nodes.validate_content import validate_content
@@ -42,7 +45,7 @@ def build_workflow():
     graph.add_node("plan_annotations", plan_annotations)
     graph.add_node("validate_content", validate_content)
     graph.add_node("repair_content", repair_content)
-    graph.add_node("render_pptx", render_pptx)
+    graph.add_node("render_course", render_course)
 
     graph.add_edge(START, "ingest_document")
     graph.add_edge("ingest_document", "analyze_sources")
@@ -54,10 +57,10 @@ def build_workflow():
     graph.add_conditional_edges(
         "validate_content",
         route_after_validation,
-        {"repair": "repair_content", "render": "render_pptx"},
+        {"repair": "repair_content", "render": "render_course"},
     )
     graph.add_edge("repair_content", "validate_content")
-    graph.add_edge("render_pptx", END)
+    graph.add_edge("render_course", END)
 
     return graph.compile()
 

@@ -40,6 +40,7 @@ async def get_job(job_id: str) -> JobStatusResponse:
         error=record.get("error"),
         has_output=record.get("has_output", False),
         output_filename=record.get("output_filename"),
+        course_id=record.get("course_id"),
         token_usage=tu or None,
         total_cost_usd=tu.get("total_cost_usd"),
         ocr_pages=tu.get("ocr_pages"),

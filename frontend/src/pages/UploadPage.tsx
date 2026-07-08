@@ -2,10 +2,10 @@ import { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { FileUploader } from "../components/FileUploader";
 import { GenerationForm, type GenerationFormValue } from "../components/GenerationForm";
-import { createJob, getConfig, outputUrl, uploadDocument } from "../api/trainingApi";
-import { clearHistory, getHistory, removeHistory } from "../hooks/useJobHistory";
+import { createJob, getConfig, uploadDocument } from "../api/trainingApi";
+import { listCourses, type CourseSummary } from "../api/courseApi";
 import type { GenerationConfig } from "../types/training";
-import type { HistoryEntry } from "../hooks/useJobHistory";
+import "../course.css";
 
 const DEFAULT_FORM: GenerationFormValue = {
   audience: "Contract Center key users",
@@ -16,59 +16,10 @@ const DEFAULT_FORM: GenerationFormValue = {
 };
 
 function formatDate(iso: string) {
+  if (!iso) return "";
   const d = new Date(iso);
   return d.toLocaleDateString(undefined, { month: "short", day: "numeric" })
-    + " " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-}
-
-function RecentJobs() {
-  const navigate = useNavigate();
-  const [history, setHistory] = useState<HistoryEntry[]>(() => getHistory());
-
-  function remove(jobId: string) {
-    removeHistory(jobId);
-    setHistory(getHistory());
-  }
-
-  function clear() {
-    clearHistory();
-    setHistory([]);
-  }
-
-  if (history.length === 0) return null;
-
-  return (
-    <section className="recent-jobs">
-      <div className="recent-jobs__header">
-        <h3 className="recent-jobs__title">Recent generations</h3>
-        <button className="recent-jobs__clear" onClick={clear}>Clear all</button>
-      </div>
-      <ul className="recent-jobs__list">
-        {history.map((entry) => (
-          <li key={entry.jobId} className="recent-job">
-            <div className="recent-job__info">
-              <span className="recent-job__title">{entry.title}</span>
-              <span className="recent-job__meta">
-                {formatDate(entry.savedAt)}
-                {entry.pages != null && ` · ${entry.pages} pages`}
-                {entry.slides != null && ` · ${entry.slides} slides`}
-                {entry.cost != null && ` · $${entry.cost.toFixed(4)}`}
-              </span>
-            </div>
-            <div className="recent-job__actions">
-              <button className="btn" onClick={() => navigate(`/review/${entry.jobId}`)}>
-                Open
-              </button>
-              <a className="btn" href={outputUrl(entry.jobId)} download>
-                ↓ PPTX
-              </a>
-              <button className="recent-job__remove" onClick={() => remove(entry.jobId)} title="Remove">✕</button>
-            </div>
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
+    + ", " + d.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 }
 
 export function UploadPage() {
@@ -78,14 +29,25 @@ export function UploadPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [config, setConfig] = useState<GenerationConfig | null>(null);
+  const [courses, setCourses] = useState<CourseSummary[]>([]);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const saved = localStorage.getItem("co-theme");
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("co-theme", theme);
+  }, [theme]);
 
   useEffect(() => {
     getConfig().then(setConfig).catch(() => setConfig(null));
+    listCourses().then(setCourses).catch(() => setCourses([]));
   }, []);
 
   async function handleGenerate() {
     if (!file) {
-      setError("Please choose a document first.");
+      setError("Choose a document first.");
       return;
     }
     if (form.outputs.length === 0) {
@@ -111,45 +73,85 @@ export function UploadPage() {
   }
 
   return (
-    <div className="page">
-      <header className="hero">
-        <h1>Turn documents into training materials</h1>
-        <p className="muted">
-          Upload a KUT deck, solution doc or PDF. The backend parses it, runs a LangGraph
-          workflow, and generates an editable PowerPoint training deck.
-        </p>
-        {config && (
-          <span className={`badge ${config.mock_mode ? "badge--warn" : "badge--ok"}`}>
-            {config.mock_mode
-              ? "Model: MOCK mode (no API key set)"
-              : `Model: ${config.api_style} · ${config.model_name}${
-                  config.vision_enabled ? " · vision" : ""
-                }`}
+    <div className="co-shell co-home" data-theme={theme}>
+      <div className="co-home__wrap">
+        <header className="co-home__topbar">
+          <span className="co-home__brand">
+            <span className="co-home__brand-dot" aria-hidden />
+            AI Trainer
           </span>
+          <div className="co-home__topbar-right">
+            {config && (
+              <span className="co-home__model co-dim">
+                {config.mock_mode ? "mock mode" : config.model_name}
+              </span>
+            )}
+            <button
+              type="button"
+              className="co-float"
+              onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+              aria-label="Toggle theme"
+              title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+            >
+              {theme === "dark" ? "☀" : "☾"}
+            </button>
+          </div>
+        </header>
+
+        <section className="co-home__hero">
+          <h1>Turn documents into training courses.</h1>
+          <p>
+            Upload a deck or PDF. The AI builds a navigable course from it — original
+            slides preserved as evidence — and you refine it by chatting.
+          </p>
+        </section>
+
+        <section className="co-home__card">
+          <div className="co-home__source">
+            <div className="co-home__label">Source</div>
+            <FileUploader onFileSelected={setFile} selectedFile={file} disabled={busy} />
+          </div>
+          <div className="co-home__config">
+            <div className="co-home__label">Configure</div>
+            <GenerationForm value={form} onChange={setForm} disabled={busy} />
+          </div>
+        </section>
+
+        {error && <div className="co-home__error">{error}</div>}
+
+        <div className="co-home__cta">
+          <button className="co-btn co-btn--lg" onClick={handleGenerate} disabled={busy}>
+            {busy ? "Starting…" : "Generate course →"}
+          </button>
+        </div>
+
+        {courses.length > 0 && (
+          <section className="co-home__library">
+            <div className="co-home__label">
+              Library <span className="co-dim">· {courses.length}</span>
+            </div>
+            <div className="co-home__courses">
+              {courses.map((c) => (
+                <button
+                  key={c.course_id}
+                  type="button"
+                  className="co-home__course"
+                  onClick={() => navigate(`/course/${c.course_id}`)}
+                >
+                  <span className="co-home__course-main">
+                    <span className="co-home__course-title">{c.title}</span>
+                    <span className="co-home__course-meta co-dim">
+                      {c.lessons} lessons · {formatDate(c.updated_at)}
+                      {c.revision > 0 && ` · rev ${c.revision}`}
+                    </span>
+                  </span>
+                  <span className="co-home__course-open" aria-hidden>→</span>
+                </button>
+              ))}
+            </div>
+          </section>
         )}
-      </header>
-
-      <div className="grid-2">
-        <section className="card">
-          <h3>1 · Upload source</h3>
-          <FileUploader onFileSelected={setFile} selectedFile={file} disabled={busy} />
-        </section>
-
-        <section className="card">
-          <h3>2 · Configure</h3>
-          <GenerationForm value={form} onChange={setForm} disabled={busy} />
-        </section>
       </div>
-
-      {error && <div className="alert alert--error">{error}</div>}
-
-      <div className="actions">
-        <button className="btn btn--primary" onClick={handleGenerate} disabled={busy}>
-          {busy ? "Starting…" : "Generate training →"}
-        </button>
-      </div>
-
-      <RecentJobs />
     </div>
   );
 }

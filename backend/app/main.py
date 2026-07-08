@@ -13,7 +13,7 @@ load_dotenv(Path(__file__).resolve().parent.parent / ".env", override=False)
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from .api.routes import assets, documents, generation, jobs
+from .api.routes import assets, courses, documents, generation, jobs
 from .config import get_settings
 from .utils.logging import configure_logging_from_settings, get_logger
 
@@ -39,6 +39,7 @@ app.include_router(documents.router)
 app.include_router(jobs.router)
 app.include_router(generation.router)
 app.include_router(assets.router)
+app.include_router(courses.router)
 
 
 @app.get("/")

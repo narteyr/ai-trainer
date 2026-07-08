@@ -64,6 +64,7 @@ export interface JobStatusResponse {
   error?: string | null;
   has_output: boolean;
   output_filename?: string | null;
+  course_id?: string | null;
   token_usage?: TokenUsage | null;
   total_cost_usd?: number | null;
   ocr_pages?: number | null;

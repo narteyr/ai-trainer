@@ -1,0 +1,294 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import {
+  exportCoursePptx,
+  getCourse,
+  getRevisions,
+  listCourses,
+  revertRevision,
+  type CourseSummary,
+} from "../api/courseApi";
+import type { Course, CourseLesson, CourseRevision } from "../types/course";
+import { CourseOutline } from "../components/player/CourseOutline";
+import { LessonStage } from "../components/player/LessonStage";
+import { ChatSidebar } from "../components/player/ChatSidebar";
+import { HistoryDialog, LibraryDialog, ResourcesDialog, ZoomDialog } from "../components/player/PlayerDialogs";
+import "../course.css";
+
+export function CoursePage() {
+  const { courseId = "" } = useParams();
+  const navigate = useNavigate();
+  const [course, setCourse] = useState<Course | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [activeLessonId, setActiveLessonId] = useState<string>("");
+  const [visited, setVisited] = useState<Set<string>>(new Set());
+  const [outlineCollapsed, setOutlineCollapsed] = useState(false);
+
+  const [zoom, setZoom] = useState<{ src: string; caption: string } | null>(null);
+  const [showResources, setShowResources] = useState(false);
+  const [showHistory, setShowHistory] = useState(false);
+  const [showChat, setShowChat] = useState(false);
+  const [showLibrary, setShowLibrary] = useState(false);
+  const [showMenu, setShowMenu] = useState(false);
+  const [library, setLibrary] = useState<CourseSummary[]>([]);
+  const [revisions, setRevisions] = useState<CourseRevision[]>([]);
+  const [busy, setBusy] = useState(false);
+  const menuRef = useRef<HTMLDivElement>(null);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    const saved = localStorage.getItem("co-theme");
+    if (saved === "light" || saved === "dark") return saved;
+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  });
+
+  useEffect(() => {
+    localStorage.setItem("co-theme", theme);
+  }, [theme]);
+
+  const lessons: CourseLesson[] = useMemo(
+    () => (course ? course.sections.flatMap((s) => s.lessons) : []),
+    [course],
+  );
+  const activeIndex = lessons.findIndex((l) => l.id === activeLessonId);
+  const activeLesson = activeIndex >= 0 ? lessons[activeIndex] : null;
+
+  useEffect(() => {
+    getCourse(courseId)
+      .then((data) => {
+        setCourse(data);
+        const first = data.sections[0]?.lessons[0];
+        if (first) {
+          setActiveLessonId(first.id);
+          setVisited(new Set([first.id]));
+        }
+      })
+      .catch((e) => setError(e instanceof Error ? e.message : "Failed to load course"));
+  }, [courseId]);
+
+  const goTo = useCallback((lessonId: string) => {
+    setActiveLessonId(lessonId);
+    setVisited((prev) => new Set(prev).add(lessonId));
+  }, []);
+
+  const step = useCallback(
+    (delta: number) => {
+      const next = lessons[activeIndex + delta];
+      if (next) goTo(next.id);
+    },
+    [lessons, activeIndex, goTo],
+  );
+
+  useEffect(() => {
+    function onKey(e: KeyboardEvent) {
+      if (zoom || showResources || showHistory || showLibrary) return;
+      if ((e.target as HTMLElement)?.tagName === "TEXTAREA") return;
+      if (e.key === "ArrowRight") step(1);
+      if (e.key === "ArrowLeft") step(-1);
+    }
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [step, zoom, showResources, showHistory, showLibrary]);
+
+  // close the overflow menu on any outside click
+  useEffect(() => {
+    if (!showMenu) return;
+    function onDocClick(e: MouseEvent) {
+      if (!menuRef.current?.contains(e.target as Node)) setShowMenu(false);
+    }
+    document.addEventListener("mousedown", onDocClick);
+    return () => document.removeEventListener("mousedown", onDocClick);
+  }, [showMenu]);
+
+  async function openLibrary() {
+    setShowMenu(false);
+    setShowLibrary(true);
+    try {
+      setLibrary(await listCourses());
+    } catch {
+      /* dialog shows empty state */
+    }
+  }
+
+  async function openHistory() {
+    setShowMenu(false);
+    setShowHistory(true);
+    try {
+      setRevisions(await getRevisions(courseId));
+    } catch {
+      /* dialog shows empty state */
+    }
+  }
+
+  async function handleRevert(revision: number) {
+    setBusy(true);
+    try {
+      const restored = await revertRevision(courseId, revision);
+      setCourse(restored);
+      setRevisions(await getRevisions(courseId));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleExport() {
+    setShowMenu(false);
+    setBusy(true);
+    try {
+      const blob = await exportCoursePptx(courseId);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `${course?.title || "training_deck"}.pptx`;
+      a.click();
+      URL.revokeObjectURL(url);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (error) {
+    return (
+      <div className="co-shell co-shell--message" data-theme={theme}>
+        <p>Could not load this course: {error}</p>
+        <p className="co-dim" style={{ maxWidth: 420, textAlign: "center" }}>
+          This may be an older generation without course data. You can still open its
+          generation report, or start a new project.
+        </p>
+        <div style={{ display: "flex", gap: 10 }}>
+          <Link to={`/review/${courseId}`} className="co-btn co-btn--ghost">View report</Link>
+          <Link to="/" className="co-btn">Back to upload</Link>
+        </div>
+      </div>
+    );
+  }
+  if (!course || !activeLesson) {
+    return <div className="co-shell co-shell--message" data-theme={theme}><p className="co-dim">Loading course…</p></div>;
+  }
+
+  const progress = lessons.length ? Math.round(((activeIndex + 1) / lessons.length) * 100) : 0;
+
+  return (
+    <div className={`co-shell ${showChat ? "co-shell--chat" : ""}`} data-theme={theme}>
+      <CourseOutline
+        course={course}
+        activeLessonId={activeLessonId}
+        visited={visited}
+        collapsed={outlineCollapsed}
+        progressLabel={`Lesson ${activeIndex + 1} of ${lessons.length}`}
+        progressPct={progress}
+        onSelect={goTo}
+      />
+
+      <main className="co-stage">
+        <div className="co-readbar" style={{ width: `${progress}%` }} aria-hidden />
+
+        {/* floating chrome: outline toggle (left), assistant + overflow (right) */}
+        <button
+          type="button"
+          className="co-float co-float--toggle"
+          onClick={() => setOutlineCollapsed((v) => !v)}
+          aria-label="Toggle outline"
+          title="Toggle outline"
+        >
+          {outlineCollapsed ? "›" : "‹"}
+        </button>
+
+        <div className="co-float-cluster">
+          <button
+            type="button"
+            className="co-float"
+            onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
+            aria-label="Toggle theme"
+            title={theme === "dark" ? "Switch to light mode" : "Switch to dark mode"}
+          >
+            {theme === "dark" ? "☀" : "☾"}
+          </button>
+          <button
+            type="button"
+            className={`co-float co-float--label ${showChat ? "is-on" : ""}`}
+            onClick={() => setShowChat((v) => !v)}
+          >
+            Assistant
+          </button>
+          <div className="co-menu-anchor" ref={menuRef}>
+            <button
+              type="button"
+              className={`co-float ${showMenu ? "is-on" : ""}`}
+              onClick={() => setShowMenu((v) => !v)}
+              aria-label="More actions"
+              title="More"
+            >
+              ···
+            </button>
+            {showMenu && (
+              <div className="co-menu" role="menu">
+                <button type="button" role="menuitem" onClick={openLibrary}>Library</button>
+                <button type="button" role="menuitem" onClick={() => { setShowMenu(false); setShowResources(true); }}>
+                  Resources
+                </button>
+                <button type="button" role="menuitem" onClick={openHistory}>History</button>
+                <div className="co-menu__rule" />
+                <button type="button" role="menuitem" disabled={busy} onClick={handleExport}>
+                  {busy ? "Working…" : "Export PPTX"}
+                </button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <LessonStage key={activeLesson.id} lesson={activeLesson} onZoom={(src, caption) => setZoom({ src, caption })} />
+
+        <div className="co-float-nav">
+          <button
+            type="button"
+            className="co-float co-float--round"
+            disabled={activeIndex <= 0}
+            onClick={() => step(-1)}
+            aria-label="Previous lesson"
+            title="Previous (←)"
+          >
+            ←
+          </button>
+          <button
+            type="button"
+            className="co-float co-float--round co-float--primary"
+            disabled={activeIndex >= lessons.length - 1}
+            onClick={() => step(1)}
+            aria-label="Next lesson"
+            title="Next (→)"
+          >
+            →
+          </button>
+        </div>
+      </main>
+
+      <ChatSidebar
+        courseId={courseId}
+        open={showChat}
+        onCourseUpdated={setCourse}
+        onClose={() => setShowChat(false)}
+      />
+
+      <ZoomDialog open={Boolean(zoom)} src={zoom?.src ?? ""} caption={zoom?.caption ?? ""} onClose={() => setZoom(null)} />
+      <ResourcesDialog open={showResources} course={course} onClose={() => setShowResources(false)} />
+      <LibraryDialog
+        open={showLibrary}
+        courses={library}
+        currentCourseId={courseId}
+        onOpenCourse={(id) => {
+          setShowLibrary(false);
+          navigate(`/course/${id}`);
+        }}
+        onNewProject={() => navigate("/")}
+        onClose={() => setShowLibrary(false)}
+      />
+      <HistoryDialog
+        open={showHistory}
+        revisions={revisions}
+        currentRevision={course.revision}
+        busy={busy}
+        onRevert={handleRevert}
+        onClose={() => setShowHistory(false)}
+      />
+    </div>
+  );
+}

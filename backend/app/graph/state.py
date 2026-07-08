@@ -7,7 +7,7 @@ PPTX) live on disk / storage and are referenced by id or path, never embedded he
 
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, Optional, TypedDict
 
 
 class TrainingState(TypedDict, total=False):
@@ -17,7 +17,7 @@ class TrainingState(TypedDict, total=False):
     audience: str
     training_goal: str
     outputs: list[str]
-    page_range: dict[str, int] | None
+    page_range: Optional[dict[str, int]]
 
     # working artifacts (serializable dicts)
     parsed: dict[str, Any]

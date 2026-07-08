@@ -1,0 +1,10 @@
+{
+  "version": 2,
+  "name": "drill-me",
+  "owner": "rvanbaalen",
+  "repo": "skills",
+  "path": "plugins/drill-me/skills/drill-me",
+  "branch": "main",
+  "sha": "c8380bee2a82e1a18a62cf8dcb12a3ea8ad23a58",
+  "source": "manual"
+}
