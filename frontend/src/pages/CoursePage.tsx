@@ -15,6 +15,7 @@ import { ChatSidebar } from "../components/player/ChatSidebar";
 import { HistoryDialog, LibraryDialog, ResourcesDialog, ZoomDialog } from "../components/player/PlayerDialogs";
 import { ReviewDialog } from "../components/player/ReviewDialog";
 import { TrainingWindow } from "../components/player/TrainingWindow";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 import "../course.css";
 
 export function CoursePage() {
@@ -361,12 +362,35 @@ export function CoursePage() {
         }))}
         onClose={() => setShowReview(false)}
       />
-      <TrainingWindow
-        open={showTraining}
-        course={course}
-        theme={theme}
-        onClose={() => setShowTraining(false)}
-      />
+      <ErrorBoundary
+        fallback={
+          <div style={{ padding: "20px", textAlign: "center" }}>
+            <h3>Training Preview Error</h3>
+            <p>There was an error loading the training preview.</p>
+            <button
+              onClick={() => setShowTraining(false)}
+              style={{
+                marginTop: "10px",
+                padding: "8px 16px",
+                background: "#e2231a",
+                color: "white",
+                border: "none",
+                borderRadius: "6px",
+                cursor: "pointer",
+              }}
+            >
+              Close Preview
+            </button>
+          </div>
+        }
+      >
+        <TrainingWindow
+          open={showTraining}
+          course={course}
+          theme={theme}
+          onClose={() => setShowTraining(false)}
+        />
+      </ErrorBoundary>
     </div>
   );
 }
