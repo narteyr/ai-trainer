@@ -14,6 +14,7 @@ import { LessonStage } from "../components/player/LessonStage";
 import { ChatSidebar } from "../components/player/ChatSidebar";
 import { HistoryDialog, LibraryDialog, ResourcesDialog, ZoomDialog } from "../components/player/PlayerDialogs";
 import { ReviewDialog } from "../components/player/ReviewDialog";
+import { TrainingWindow } from "../components/player/TrainingWindow";
 import "../course.css";
 
 export function CoursePage() {
@@ -28,9 +29,14 @@ export function CoursePage() {
   const [zoom, setZoom] = useState<{ src: string; caption: string } | null>(null);
   const [showResources, setShowResources] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
-  const [showChat, setShowChat] = useState(false);
+  const [chatCollapsed, setChatCollapsed] = useState(() => {
+    const saved = localStorage.getItem("co-chat-collapsed");
+    // Default collapsed so slides + notes own the viewport; expand when needed.
+    return saved === null ? true : saved === "1";
+  });
   const [showLibrary, setShowLibrary] = useState(false);
   const [showReview, setShowReview] = useState(false);
+  const [showTraining, setShowTraining] = useState(false);
   const [library, setLibrary] = useState<CourseSummary[]>([]);
   const [revisions, setRevisions] = useState<CourseRevision[]>([]);
   const [busy, setBusy] = useState(false);
@@ -45,6 +51,10 @@ export function CoursePage() {
   useEffect(() => {
     localStorage.setItem("co-theme", theme);
   }, [theme]);
+
+  useEffect(() => {
+    localStorage.setItem("co-chat-collapsed", chatCollapsed ? "1" : "0");
+  }, [chatCollapsed]);
 
   const lessons: CourseLesson[] = useMemo(
     () => (course ? course.sections.flatMap((s) => s.lessons) : []),
@@ -66,10 +76,27 @@ export function CoursePage() {
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load course"));
   }, [courseId]);
 
+  const [flashLessonId, setFlashLessonId] = useState<string | null>(null);
+  const flashTimer = useRef<number | null>(null);
+
   const goTo = useCallback((lessonId: string) => {
     setActiveLessonId(lessonId);
     setVisited((prev) => new Set(prev).add(lessonId));
   }, []);
+
+  const openLessonFromChat = useCallback(
+    (lessonId: string) => {
+      goTo(lessonId);
+      if (flashTimer.current) window.clearTimeout(flashTimer.current);
+      setFlashLessonId(lessonId);
+      flashTimer.current = window.setTimeout(() => setFlashLessonId(null), 1400);
+      // On narrow layouts chat is full-screen — return to the course after jumping.
+      if (typeof window !== "undefined" && window.matchMedia("(max-width: 1180px)").matches) {
+        setChatCollapsed(true);
+      }
+    },
+    [goTo],
+  );
 
   const step = useCallback(
     (delta: number) => {
@@ -81,14 +108,14 @@ export function CoursePage() {
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
-      if (zoom || showResources || showHistory || showLibrary) return;
+      if (zoom || showResources || showHistory || showLibrary || showTraining) return;
       if ((e.target as HTMLElement)?.tagName === "TEXTAREA") return;
       if (e.key === "ArrowRight") step(1);
       if (e.key === "ArrowLeft") step(-1);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [step, zoom, showResources, showHistory, showLibrary]);
+  }, [step, zoom, showResources, showHistory, showLibrary, showTraining]);
 
   // close the overflow menu on any outside click
   useEffect(() => {
@@ -168,8 +195,14 @@ export function CoursePage() {
 
   const progress = lessons.length ? Math.round(((activeIndex + 1) / lessons.length) * 100) : 0;
 
+  const shellClass = [
+    "co-shell",
+    "co-shell--chat",
+    chatCollapsed ? "co-shell--chat-collapsed" : "co-shell--chat-open",
+  ].join(" ");
+
   return (
-    <div className={`co-shell ${showChat ? "co-shell--chat" : ""}`} data-theme={theme}>
+    <div className={shellClass} data-theme={theme}>
       <CourseOutline
         course={course}
         activeLessonId={activeLessonId}
@@ -183,7 +216,6 @@ export function CoursePage() {
       <main className="co-stage">
         <div className="co-readbar" style={{ width: `${progress}%` }} aria-hidden />
 
-        {/* floating chrome: outline toggle (left), assistant + overflow (right) */}
         <button
           type="button"
           className="co-float co-float--toggle"
@@ -197,6 +229,16 @@ export function CoursePage() {
         <div className="co-float-cluster">
           <button
             type="button"
+            className="co-float co-float--label co-float--primary"
+            onClick={() => {
+              setShowMenu(false);
+              setShowTraining(true);
+            }}
+          >
+            Start training
+          </button>
+          <button
+            type="button"
             className="co-float"
             onClick={() => setTheme((t) => (t === "dark" ? "light" : "dark"))}
             aria-label="Toggle theme"
@@ -207,14 +249,14 @@ export function CoursePage() {
           <button
             type="button"
             className={`co-float co-float--label ${showReview ? "is-on" : ""}`}
-            onClick={() => setShowReview(true)}
+            onClick={() => setShowReview((v) => !v)}
           >
             Review
           </button>
           <button
             type="button"
-            className={`co-float co-float--label ${showChat ? "is-on" : ""}`}
-            onClick={() => setShowChat((v) => !v)}
+            className={`co-float co-float--label ${chatCollapsed ? "" : "is-on"}`}
+            onClick={() => setChatCollapsed((v) => !v)}
           >
             Assistant
           </button>
@@ -247,7 +289,12 @@ export function CoursePage() {
           </div>
         </div>
 
-        <LessonStage key={activeLesson.id} lesson={activeLesson} onZoom={(src, caption) => setZoom({ src, caption })} />
+        <LessonStage
+          key={activeLesson.id}
+          lesson={activeLesson}
+          highlight={flashLessonId === activeLesson.id}
+          onZoom={(src, caption) => setZoom({ src, caption })}
+        />
 
         <div className="co-float-nav">
           <button
@@ -275,9 +322,11 @@ export function CoursePage() {
 
       <ChatSidebar
         courseId={courseId}
-        open={showChat}
+        collapsed={chatCollapsed}
         onCourseUpdated={setCourse}
-        onClose={() => setShowChat(false)}
+        onCollapse={() => setChatCollapsed(true)}
+        onExpand={() => setChatCollapsed(false)}
+        onOpenLesson={openLessonFromChat}
       />
 
       <ZoomDialog open={Boolean(zoom)} src={zoom?.src ?? ""} caption={zoom?.caption ?? ""} onClose={() => setZoom(null)} />
@@ -305,8 +354,18 @@ export function CoursePage() {
         open={showReview}
         courseId={courseId}
         courseTitle={course.title}
-        sections={course.sections.map((s) => ({ id: s.id, title: s.title }))}
+        sections={course.sections.map((s) => ({
+          id: s.id,
+          title: s.title,
+          lessonCount: s.lessons.length,
+        }))}
         onClose={() => setShowReview(false)}
+      />
+      <TrainingWindow
+        open={showTraining}
+        course={course}
+        theme={theme}
+        onClose={() => setShowTraining(false)}
       />
     </div>
   );

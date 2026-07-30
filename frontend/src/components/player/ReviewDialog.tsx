@@ -10,6 +10,8 @@ import {
   startReview,
 } from "../../api/reviewApi";
 
+type ReviewTab = "share" | "people" | "feedback";
+
 function useDialog(open: boolean, onClose: () => void) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -25,7 +27,12 @@ function useDialog(open: boolean, onClose: () => void) {
     el.addEventListener("close", handler);
     return () => el.removeEventListener("close", handler);
   }, [onClose]);
-  return ref;
+  const requestClose = () => {
+    const el = ref.current;
+    if (el?.open) el.close();
+    else onClose();
+  };
+  return { ref, requestClose };
 }
 
 function statusLabel(status: string): string {
@@ -49,23 +56,30 @@ function statusClass(status: string): string {
 }
 
 function moduleLabel(inv: ReviewInvite, sections: { id: string; title: string }[]): string {
-  if (!inv.section_ids?.length) return "All modules";
+  if (!inv.section_ids?.length) return "Entire course";
   return inv.section_ids
     .map((id) => sections.find((s) => s.id === id)?.title ?? id)
     .join(", ");
+}
+
+export interface ReviewSectionOption {
+  id: string;
+  title: string;
+  lessonCount: number;
 }
 
 interface Props {
   open: boolean;
   courseId: string;
   courseTitle: string;
-  sections: { id: string; title: string }[];
+  sections: ReviewSectionOption[];
   onClose: () => void;
 }
 
 export function ReviewDialog({ open, courseId, courseTitle, sections, onClose }: Props) {
-  const ref = useDialog(open, onClose);
+  const { ref, requestClose } = useDialog(open, onClose);
   const [summary, setSummary] = useState<ReviewSummary | null>(null);
+  const [tab, setTab] = useState<ReviewTab>("share");
   const [emails, setEmails] = useState("");
   const [role, setRole] = useState<ReviewRole>("reviewer");
   const [selectedModules, setSelectedModules] = useState<Set<string>>(new Set());
@@ -77,6 +91,7 @@ export function ReviewDialog({ open, courseId, courseTitle, sections, onClose }:
   useEffect(() => {
     if (!open) return;
     setError(null);
+    setTab("share");
     getReviewStatus(courseId)
       .then(setSummary)
       .catch((e) => setError(e instanceof Error ? e.message : "Failed to load review"));
@@ -89,6 +104,14 @@ export function ReviewDialog({ open, courseId, courseTitle, sections, onClose }:
       else next.add(id);
       return next;
     });
+  }
+
+  function selectAllModules() {
+    setSelectedModules(new Set(sections.map((s) => s.id)));
+  }
+
+  function clearModules() {
+    setSelectedModules(new Set());
   }
 
   async function refresh() {
@@ -114,6 +137,7 @@ export function ReviewDialog({ open, courseId, courseTitle, sections, onClose }:
       .filter(Boolean);
     if (!list.length) {
       setError("Enter at least one email");
+      setTab("share");
       return;
     }
     setBusy(true);
@@ -123,6 +147,7 @@ export function ReviewDialog({ open, courseId, courseTitle, sections, onClose }:
       const result = await inviteReviewers(courseId, list, role, sectionIds);
       setSummary(result);
       setEmails("");
+      setTab("people");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Failed to send invites");
     } finally {
@@ -168,250 +193,330 @@ export function ReviewDialog({ open, courseId, courseTitle, sections, onClose }:
     });
   }
 
-  const pending = summary?.invites.filter((i) => i.status === "pending") ?? [];
-  const moduleSections = summary?.sections?.length ? summary.sections : sections.map((s) => ({
-    section_id: s.id,
-    title: s.title,
-    has_approver: false,
-    approved: false,
-  }));
+  const moduleSections = summary?.sections?.length
+    ? summary.sections
+    : sections.map((s) => ({
+        section_id: s.id,
+        title: s.title,
+        has_approver: false,
+        approved: false,
+      }));
+
+  const scopeText =
+    selectedModules.size === 0
+      ? "Entire course"
+      : selectedModules.size === sections.length
+        ? "All modules"
+        : `${selectedModules.size} of ${sections.length} modules`;
+
+  const pendingCount = summary?.invites.filter((i) => i.status === "pending").length ?? 0;
+  const openComments = summary?.open_comments ?? 0;
 
   return (
     <dialog ref={ref} className="co-dialog co-dialog--review">
-      <header className="co-dialog__head">
-        <span>Review &amp; approval — {courseTitle}</span>
-        <button type="button" className="co-btn co-btn--ghost" onClick={onClose}>
-          Close
-        </button>
+      <header className="co-review__top">
+        <div className="co-review__top-main">
+          <p className="co-review__eyebrow">Review &amp; approval</p>
+          <h2 className="co-review__title">{courseTitle}</h2>
+          {summary && (
+            <div className="co-review__topline">
+              <span className={`co-review__pill ${statusClass(summary.status)}`}>
+                {statusLabel(summary.status)}
+              </span>
+              <span className="co-dim">
+                {summary.responded}/{summary.total_invites || 0} responded
+              </span>
+              <span className="co-dim">
+                {summary.approvers_approved}/{summary.approvers_total || 0} approvers
+              </span>
+              {openComments > 0 && (
+                <span className="co-review__topline-warn">{openComments} open comments</span>
+              )}
+            </div>
+          )}
+        </div>
+        <div className="co-review__top-actions">
+          {summary?.status === "changes_requested" && (
+            <button type="button" className="co-btn co-btn--ghost" disabled={busy} onClick={handleResolve}>
+              Mark changes addressed
+            </button>
+          )}
+          <button type="button" className="co-btn co-btn--ghost" disabled={busy || !summary} onClick={refresh}>
+            Refresh
+          </button>
+          <button
+            type="button"
+            className="co-btn"
+            disabled={busy || !summary?.can_publish}
+            onClick={handlePublish}
+            title={summary?.publish_blockers.join("; ") || undefined}
+          >
+            {summary?.status === "published" ? "Published" : "Publish"}
+          </button>
+          <button type="button" className="co-btn co-btn--ghost" onClick={requestClose} aria-label="Close">
+            Close
+          </button>
+        </div>
       </header>
 
-      <div className="co-dialog__body co-review">
-        {error && <p className="co-review__error">{error}</p>}
+      {error && <p className="co-review__error co-review__error--banner">{error}</p>}
 
-        {!summary && !error && <p className="co-dim">Loading review status…</p>}
+      {!summary && !error && (
+        <div className="co-review__loading">
+          <p className="co-dim">Loading review status…</p>
+        </div>
+      )}
 
-        {summary && (
-          <>
-            <div className="co-review__stats">
-              <div>
-                <div className="co-review__stat-label">Status</div>
-                <span className={`co-review__pill ${statusClass(summary.status)}`}>
-                  {statusLabel(summary.status)}
-                </span>
-              </div>
-              <div>
-                <div className="co-review__stat-label">Responded</div>
-                <div className="co-review__stat-value">
-                  {summary.responded} / {summary.total_invites}
-                </div>
-              </div>
-              <div>
-                <div className="co-review__stat-label">Approvers</div>
-                <div className="co-review__stat-value">
-                  {summary.approvers_approved} / {summary.approvers_total}
-                </div>
-              </div>
-              <div>
-                <div className="co-review__stat-label">Open comments</div>
-                <div className="co-review__stat-value">{summary.open_comments}</div>
-              </div>
-            </div>
-
-            {moduleSections.length > 0 && (
-              <div className="co-review__section">
-                <h3 className="co-review__heading">Module approval</h3>
-                <ul className="co-review__module-list">
-                  {moduleSections.map((mod) => (
-                    <li key={mod.section_id}>
-                      <span>{mod.title}</span>
-                      <span className={`co-review__pill ${mod.approved ? "co-review__pill--ok" : mod.has_approver ? "co-review__pill--info" : "co-review__pill--warn"}`}>
-                        {!mod.has_approver ? "No approver" : mod.approved ? "Approved" : "Pending"}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {summary.status === "draft" && summary.total_invites === 0 && (
-              <div className="co-review__section">
-                <h3 className="co-review__heading">Start a review round</h3>
-                <p className="co-dim">Invite people to review specific modules or the full course.</p>
-                <label className="co-review__field">
-                  <span>Your email (optional)</span>
-                  <input
-                    type="email"
-                    value={ownerEmail}
-                    onChange={(e) => setOwnerEmail(e.target.value)}
-                    placeholder="you@company.com"
-                  />
-                </label>
-                <button type="button" className="co-btn" disabled={busy} onClick={handleStart}>
-                  Start review
-                </button>
-              </div>
-            )}
-
-            <div className="co-review__section">
-              <h3 className="co-review__heading">Invite people</h3>
-              <div className="co-review__invite-row">
-                <input
-                  type="text"
-                  value={emails}
-                  onChange={(e) => setEmails(e.target.value)}
-                  placeholder="email@company.com, another@company.com"
-                />
-                <select value={role} onChange={(e) => setRole(e.target.value as ReviewRole)}>
-                  <option value="reviewer">Reviewer</option>
-                  <option value="approver">Approver</option>
-                </select>
-                <button type="button" className="co-btn" disabled={busy} onClick={handleInvite}>
-                  Invite
-                </button>
-              </div>
-
-              {sections.length > 0 && (
-                <div className="co-review__modules">
-                  <span className="co-review__modules-label">Assign to modules (none selected = entire course)</span>
-                  <div className="co-review__modules-grid">
-                    {sections.map((section) => (
-                      <label key={section.id} className="co-review__module-check">
-                        <input
-                          type="checkbox"
-                          checked={selectedModules.has(section.id)}
-                          onChange={() => toggleModule(section.id)}
-                        />
-                        <span>{section.title}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+      {summary && (
+        <>
+          <nav className="co-review__tabs" aria-label="Review sections">
+            <button
+              type="button"
+              className={`co-review__tab ${tab === "share" ? "is-active" : ""}`}
+              onClick={() => setTab("share")}
+            >
+              Share
+            </button>
+            <button
+              type="button"
+              className={`co-review__tab ${tab === "people" ? "is-active" : ""}`}
+              onClick={() => setTab("people")}
+            >
+              People
+              {summary.total_invites > 0 && (
+                <span className="co-review__tab-count">{summary.total_invites}</span>
               )}
+            </button>
+            <button
+              type="button"
+              className={`co-review__tab ${tab === "feedback" ? "is-active" : ""}`}
+              onClick={() => setTab("feedback")}
+            >
+              Feedback
+              {openComments > 0 && <span className="co-review__tab-count">{openComments}</span>}
+            </button>
+          </nav>
 
-              <p className="co-dim co-review__hint">
-                Reviewers can comment on their assigned modules. Each module needs an approver before publish.
-              </p>
-            </div>
+          <div className="co-review__workspace">
+            {tab === "share" && (
+              <div className="co-review__share">
+                <aside className="co-review__modules-pane">
+                  <div className="co-review__pane-head">
+                    <div>
+                      <h3 className="co-review__heading">Modules to share</h3>
+                      <p className="co-dim co-review__pane-sub">
+                        Pick what this invite covers. Leave none selected for the entire course.
+                      </p>
+                    </div>
+                    <div className="co-review__scope-actions">
+                      <button type="button" className="co-btn co-btn--ghost co-btn--sm" onClick={selectAllModules}>
+                        All
+                      </button>
+                      <button type="button" className="co-btn co-btn--ghost co-btn--sm" onClick={clearModules}>
+                        Clear
+                      </button>
+                    </div>
+                  </div>
 
-            {summary.invites.length > 0 && (
-              <div className="co-review__section">
-                <h3 className="co-review__heading">Reviewer status</h3>
-                <table className="co-review__table">
-                  <thead>
-                    <tr>
-                      <th>Person</th>
-                      <th>Role</th>
-                      <th>Modules</th>
-                      <th>Status</th>
-                      <th>Link</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {summary.invites.map((inv) => (
-                      <tr key={inv.invite_id}>
-                        <td>
-                          <div>{inv.name || inv.email}</div>
-                          {inv.name && <div className="co-dim">{inv.email}</div>}
-                        </td>
-                        <td>{inv.role}</td>
-                        <td className="co-dim">{moduleLabel(inv, sections)}</td>
-                        <td>
-                          <span className={`co-review__pill ${statusClass(inv.status)}`}>
-                            {statusLabel(inv.status)}
-                          </span>
-                        </td>
-                        <td>
+                  <div className="co-review__scope-chip">
+                    Sharing: <strong>{scopeText}</strong>
+                  </div>
+
+                  <ul className="co-review__module-cards">
+                    {moduleSections.map((mod) => {
+                      const option = sections.find((s) => s.id === mod.section_id);
+                      const checked = selectedModules.has(mod.section_id);
+                      const approval = !mod.has_approver
+                        ? "Needs approver"
+                        : mod.approved
+                          ? "Approved"
+                          : "Awaiting approval";
+                      const pill = !mod.has_approver
+                        ? "co-review__pill--warn"
+                        : mod.approved
+                          ? "co-review__pill--ok"
+                          : "co-review__pill--info";
+                      return (
+                        <li key={mod.section_id}>
+                          <label className={`co-review__module-card ${checked ? "is-selected" : ""}`}>
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => toggleModule(mod.section_id)}
+                            />
+                            <div className="co-review__module-card-body">
+                              <span className="co-review__module-card-title">{mod.title}</span>
+                              <span className="co-dim">
+                                {option?.lessonCount ?? 0} lesson{(option?.lessonCount ?? 0) === 1 ? "" : "s"}
+                              </span>
+                            </div>
+                            <span className={`co-review__pill ${pill}`}>{approval}</span>
+                          </label>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </aside>
+
+                <section className="co-review__invite-pane">
+                  {summary.status === "draft" && summary.total_invites === 0 && (
+                    <div className="co-review__start-card">
+                      <h3 className="co-review__heading">Start a review round</h3>
+                      <p className="co-dim">
+                        Open the round, then invite reviewers or approvers to specific modules.
+                      </p>
+                      <label className="co-review__field">
+                        <span>Your email (optional)</span>
+                        <input
+                          type="email"
+                          value={ownerEmail}
+                          onChange={(e) => setOwnerEmail(e.target.value)}
+                          placeholder="you@company.com"
+                        />
+                      </label>
+                      <button type="button" className="co-btn" disabled={busy} onClick={handleStart}>
+                        Start review
+                      </button>
+                    </div>
+                  )}
+
+                  <div className="co-review__invite-card">
+                    <h3 className="co-review__heading">Invite people</h3>
+                    <p className="co-dim co-review__pane-sub">
+                      Reviewers comment. Approvers can approve their assigned modules.
+                    </p>
+
+                    <label className="co-review__field">
+                      <span>Email addresses</span>
+                      <textarea
+                        value={emails}
+                        onChange={(e) => setEmails(e.target.value)}
+                        placeholder={"alex@company.com\njordan@company.com"}
+                        rows={3}
+                      />
+                    </label>
+
+                    <div className="co-review__role-block">
+                      <span className="co-review__field-label">Role</span>
+                      <div className="co-review__segment" role="group" aria-label="Invite role">
+                        <button
+                          type="button"
+                          className={`co-review__segment-btn ${role === "reviewer" ? "is-active" : ""}`}
+                          onClick={() => setRole("reviewer")}
+                        >
+                          Reviewer
+                        </button>
+                        <button
+                          type="button"
+                          className={`co-review__segment-btn ${role === "approver" ? "is-active" : ""}`}
+                          onClick={() => setRole("approver")}
+                        >
+                          Approver
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="co-review__invite-footer">
+                      <p className="co-dim">
+                        Scope: <strong>{scopeText}</strong>
+                      </p>
+                      <button type="button" className="co-btn" disabled={busy} onClick={handleInvite}>
+                        Send invites
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            )}
+
+            {tab === "people" && (
+              <div className="co-review__people">
+                {summary.invites.length === 0 ? (
+                  <div className="co-review__empty">
+                    <p>No one invited yet.</p>
+                    <button type="button" className="co-btn" onClick={() => setTab("share")}>
+                      Invite someone
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {pendingCount > 0 && (
+                      <p className="co-review__people-summary">
+                        {pendingCount} awaiting review — copy a link to remind them.
+                      </p>
+                    )}
+                    <ul className="co-review__people-list">
+                      {summary.invites.map((inv) => (
+                        <li key={inv.invite_id} className="co-review__person">
+                          <div className="co-review__person-main">
+                            <div className="co-review__person-who">
+                              <strong>{inv.name || inv.email}</strong>
+                              {inv.name && <span className="co-dim">{inv.email}</span>}
+                            </div>
+                            <div className="co-review__person-meta">
+                              <span className="co-review__pill co-review__pill--dim">
+                                {inv.role === "approver" ? "Approver" : "Reviewer"}
+                              </span>
+                              <span className={`co-review__pill ${statusClass(inv.status)}`}>
+                                {statusLabel(inv.status)}
+                              </span>
+                            </div>
+                            <p className="co-review__person-scope">
+                              <span className="co-dim">Modules · </span>
+                              {moduleLabel(inv, sections)}
+                            </p>
+                          </div>
                           <button
                             type="button"
-                            className="co-btn co-btn--ghost co-btn--sm"
+                            className="co-btn co-btn--ghost"
                             onClick={() => copyLink(inv.token, inv.email)}
                           >
                             {copied === inv.email ? "Copied" : "Copy link"}
                           </button>
-                        </td>
-                      </tr>
+                        </li>
+                      ))}
+                    </ul>
+                  </>
+                )}
+              </div>
+            )}
+
+            {tab === "feedback" && (
+              <div className="co-review__feedback">
+                {summary.comments.length === 0 ? (
+                  <div className="co-review__empty">
+                    <p>No comments yet. Reviewers leave feedback from their review link.</p>
+                  </div>
+                ) : (
+                  <ul className="co-review__comment-list">
+                    {summary.comments.map((c) => (
+                      <li key={c.comment_id} className={c.resolved ? "is-resolved" : ""}>
+                        <div className="co-review__comment-meta">
+                          <span>{c.author_name || c.author_email}</span>
+                          {c.lesson_id && <span className="co-dim"> · {c.lesson_id}</span>}
+                          {c.resolved ? (
+                            <span className="co-review__pill co-review__pill--dim">Resolved</span>
+                          ) : (
+                            <button
+                              type="button"
+                              className="co-btn co-btn--ghost co-btn--sm"
+                              disabled={busy}
+                              onClick={() => handleResolveComment(c.comment_id)}
+                            >
+                              Resolve
+                            </button>
+                          )}
+                        </div>
+                        <p>{c.body}</p>
+                      </li>
                     ))}
-                  </tbody>
-                </table>
+                  </ul>
+                )}
               </div>
             )}
-
-            {pending.length > 0 && (
-              <div className="co-review__section co-review__section--pending">
-                <h3 className="co-review__heading">Awaiting review ({pending.length})</h3>
-                <ul className="co-review__pending-list">
-                  {pending.map((inv) => (
-                    <li key={inv.invite_id}>
-                      <span>{inv.email}</span>
-                      <span className="co-dim">{moduleLabel(inv, sections)}</span>
-                      <button
-                        type="button"
-                        className="co-btn co-btn--ghost co-btn--sm"
-                        onClick={() => copyLink(inv.token, inv.email)}
-                      >
-                        Copy reminder link
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            {summary.comments.length > 0 && (
-              <div className="co-review__section">
-                <h3 className="co-review__heading">Comments</h3>
-                <ul className="co-review__comment-list">
-                  {summary.comments.map((c) => (
-                    <li key={c.comment_id} className={c.resolved ? "is-resolved" : ""}>
-                      <div className="co-review__comment-meta">
-                        <span>{c.author_name || c.author_email}</span>
-                        {c.lesson_id && <span className="co-dim"> · lesson {c.lesson_id}</span>}
-                        {!c.resolved && (
-                          <button
-                            type="button"
-                            className="co-btn co-btn--ghost co-btn--sm"
-                            disabled={busy}
-                            onClick={() => handleResolveComment(c.comment_id)}
-                          >
-                            Resolve
-                          </button>
-                        )}
-                      </div>
-                      <p>{c.body}</p>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            )}
-
-            <div className="co-review__footer">
-              {summary.status === "changes_requested" && (
-                <button type="button" className="co-btn co-btn--ghost" disabled={busy} onClick={handleResolve}>
-                  Mark changes addressed
-                </button>
-              )}
-              <button type="button" className="co-btn co-btn--ghost" disabled={busy} onClick={refresh}>
-                Refresh
-              </button>
-              <button
-                type="button"
-                className="co-btn"
-                disabled={busy || !summary.can_publish}
-                onClick={handlePublish}
-                title={summary.publish_blockers.join("; ")}
-              >
-                {summary.status === "published" ? "Published" : "Publish course"}
-              </button>
-            </div>
-
-            {!summary.can_publish && summary.publish_blockers.length > 0 && summary.status !== "published" && (
-              <p className="co-dim co-review__blockers">
-                Blocked: {summary.publish_blockers.join(" · ")}
-              </p>
-            )}
-          </>
-        )}
-      </div>
+          </div>
+        </>
+      )}
     </dialog>
   );
 }

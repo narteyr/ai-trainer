@@ -2,7 +2,9 @@ import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { ProcessingStatus } from "../components/ProcessingStatus";
 import { getJob } from "../api/trainingApi";
+import { removeActiveJob, updateActiveJob } from "../hooks/useActiveJobs";
 import type { JobStatusResponse } from "../types/training";
+import "../course.css";
 
 export function JobPage() {
   const { jobId = "" } = useParams();
@@ -19,7 +21,14 @@ export function JobPage() {
         const data = await getJob(jobId);
         if (!active) return;
         setJob(data);
+        updateActiveJob(jobId, {
+          status: data.status,
+          progress: data.progress,
+          courseId: data.course_id,
+          error: data.error,
+        });
         if (data.status === "completed") {
+          removeActiveJob(jobId);
           const dest = data.course_id ? `/course/${data.course_id}` : `/review/${jobId}`;
           setTimeout(() => navigate(dest), 1200);
           return;
@@ -31,25 +40,30 @@ export function JobPage() {
       }
     }
     poll();
-    return () => { active = false; window.clearTimeout(timer); };
+    return () => {
+      active = false;
+      window.clearTimeout(timer);
+    };
   }, [jobId, navigate]);
 
   return (
-    <div className="job-page">
-      <div className="job-page__header">
+    <div className="co-studio__page">
+      <header className="co-studio__page-head co-studio__page-head--row">
         <div>
-          <h1 className="job-page__title">Building your training course</h1>
-          <p className="muted">Sit back — the AI is reading, analyzing and authoring your content.</p>
+          <h1>Building your course</h1>
+          <p>Sit back — the AI is reading, analyzing, and authoring your content.</p>
         </div>
-        <button className="btn" onClick={() => navigate("/")}>✕ Cancel</button>
-      </div>
+        <button type="button" className="co-float" onClick={() => navigate("/")}>
+          ✕
+        </button>
+      </header>
 
       {error ? (
-        <div className="alert alert--error" style={{ maxWidth: 720, margin: "32px auto" }}>
-          Could not reach the backend: {error}
-        </div>
+        <div className="co-home__error">Could not reach the backend: {error}</div>
       ) : (
-        <ProcessingStatus job={job} />
+        <div className="co-studio__job">
+          <ProcessingStatus job={job} />
+        </div>
       )}
     </div>
   );

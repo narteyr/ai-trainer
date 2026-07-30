@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { revertRevision, sendChat } from "../../api/courseApi";
+import { revertRevision, sendChat, type ChatChange } from "../../api/courseApi";
 import type { Course } from "../../types/course";
 
 export interface ChatTurn {
   role: "user" | "assistant";
   content: string;
-  changes?: string[];
+  changes?: ChatChange[];
   prevRevision?: number;
   revision?: number;
   undone?: boolean;
@@ -13,9 +13,11 @@ export interface ChatTurn {
 
 interface Props {
   courseId: string;
-  open: boolean;
+  collapsed: boolean;
   onCourseUpdated: (course: Course) => void;
-  onClose: () => void;
+  onCollapse: () => void;
+  onExpand: () => void;
+  onOpenLesson?: (lessonId: string) => void;
 }
 
 const SUGGESTIONS = [
@@ -24,7 +26,19 @@ const SUGGESTIONS = [
   "Add a knowledge-check quiz for Module 1",
 ];
 
-export function ChatSidebar({ courseId, open, onCourseUpdated, onClose }: Props) {
+function normalizeChange(raw: ChatChange | string): ChatChange {
+  if (typeof raw === "string") return { label: raw };
+  return raw;
+}
+
+export function ChatSidebar({
+  courseId,
+  collapsed,
+  onCourseUpdated,
+  onCollapse,
+  onExpand,
+  onOpenLesson,
+}: Props) {
   const [turns, setTurns] = useState<ChatTurn[]>([]);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -45,17 +59,18 @@ export function ChatSidebar({ courseId, open, onCourseUpdated, onClose }: Props)
     try {
       const history = turns.map((t) => ({ role: t.role, content: t.content }));
       const res = await sendChat(courseId, message, history);
+      const changes = (res.changes ?? []).map(normalizeChange);
       setTurns((prev) => [
         ...prev,
         {
           role: "assistant",
           content: res.reply,
-          changes: res.changes,
+          changes,
           prevRevision: res.prev_revision,
           revision: res.revision,
         },
       ]);
-      if (res.changes.length > 0) onCourseUpdated(res.course);
+      if (changes.length > 0) onCourseUpdated(res.course);
     } catch (e) {
       setError(e instanceof Error ? e.message : "The assistant could not be reached.");
       setTurns((prev) => prev.slice(0, -1));
@@ -80,16 +95,46 @@ export function ChatSidebar({ courseId, open, onCourseUpdated, onClose }: Props)
     }
   }
 
-  if (!open) return null;
+  function openChange(change: ChatChange) {
+    if (!change.lesson_id || !onOpenLesson) return;
+    onOpenLesson(change.lesson_id);
+  }
+
+  if (collapsed) {
+    return (
+      <aside className="co-chat co-chat--collapsed" aria-label="Assistant collapsed">
+        <button
+          type="button"
+          className="co-chat__rail"
+          onClick={onExpand}
+          title="Open assistant"
+          aria-label="Open assistant"
+        >
+          <span className="co-chat__rail-icon" aria-hidden>
+            ✦
+          </span>
+          <span className="co-chat__rail-label">Assistant</span>
+        </button>
+      </aside>
+    );
+  }
 
   return (
     <aside className="co-chat">
       <header className="co-chat__head">
-        <div>
+        <div className="co-chat__head-text">
           <span className="co-chat__title">Assistant</span>
           <span className="co-chat__hint">edits the guide — never your slides</span>
         </div>
-        <button type="button" className="co-btn co-btn--ghost" onClick={onClose}>Close</button>
+        <button
+          type="button"
+          className="co-chat__iconbtn"
+          onClick={onCollapse}
+          aria-label="Collapse assistant"
+          title="Collapse assistant"
+        >
+          <span aria-hidden>›</span>
+        </button>
       </header>
 
       <div className="co-chat__thread" ref={threadRef}>
@@ -113,12 +158,27 @@ export function ChatSidebar({ courseId, open, onCourseUpdated, onClose }: Props)
             <div className="co-msg__bubble">{turn.content}</div>
             {turn.changes && turn.changes.length > 0 && (
               <div className={`co-msg__changes ${turn.undone ? "is-undone" : ""}`}>
-                {turn.changes.map((change, j) => (
-                  <div className="co-change" key={j}>
-                    <span className="co-change__mark">✎</span>
-                    {change}
-                  </div>
-                ))}
+                {turn.changes.map((change, j) => {
+                  const clickable = Boolean(change.lesson_id && onOpenLesson && !turn.undone);
+                  return clickable ? (
+                    <button
+                      key={j}
+                      type="button"
+                      className="co-change co-change--link"
+                      onClick={() => openChange(change)}
+                      title="Open this lesson"
+                    >
+                      <span className="co-change__mark">✎</span>
+                      <span className="co-change__label">{change.label}</span>
+                      <span className="co-change__jump">Open</span>
+                    </button>
+                  ) : (
+                    <div className="co-change" key={j}>
+                      <span className="co-change__mark">✎</span>
+                      <span className="co-change__label">{change.label}</span>
+                    </div>
+                  );
+                })}
                 <button
                   type="button"
                   className="co-change__undo"
@@ -132,7 +192,11 @@ export function ChatSidebar({ courseId, open, onCourseUpdated, onClose }: Props)
           </div>
         ))}
 
-        {busy && <div className="co-msg co-msg--assistant"><div className="co-msg__bubble co-msg__bubble--busy">Working…</div></div>}
+        {busy && (
+          <div className="co-msg co-msg--assistant">
+            <div className="co-msg__bubble co-msg__bubble--busy">Working…</div>
+          </div>
+        )}
         {error && <div className="co-chat__error">{error}</div>}
       </div>
 
@@ -152,7 +216,7 @@ export function ChatSidebar({ courseId, open, onCourseUpdated, onClose }: Props)
               setInput(e.target.value);
               const el = e.currentTarget;
               el.style.height = "auto";
-              el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
+              el.style.height = `${Math.min(el.scrollHeight, 120)}px`;
             }}
             onKeyDown={(e) => {
               if (e.key === "Enter" && !e.shiftKey) {

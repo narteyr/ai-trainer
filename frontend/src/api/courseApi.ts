@@ -53,9 +53,15 @@ export function assetUrl(path: string): string {
   return path.startsWith("http") ? path : `${BASE}${path}`;
 }
 
+export interface ChatChange {
+  label: string;
+  lesson_id?: string;
+  section_id?: string;
+}
+
 export interface ChatTurnResponse {
   reply: string;
-  changes: string[];
+  changes: ChatChange[];
   revision: number;
   prev_revision: number;
   course: Course;

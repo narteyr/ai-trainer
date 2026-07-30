@@ -1,0 +1,82 @@
+/* Microsoft Fluent 2 typography — Segoe UI + web type ramp.
+   Fonts: Office fabric CDN (same source Fluent UI v8 uses).
+   Ramp: https://fluent2.microsoft.design/typography (Web) */
+
+@font-face {
+  font-family: "Segoe UI Web (West European)";
+  src: url("https://res-1.cdn.office.net/files/fabric-cdn-prod_20221209.001/assets/fonts/segoeui-westeuropean/segoeui-light.woff2")
+    format("woff2");
+  font-weight: 300;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Segoe UI Web (West European)";
+  src: url("https://res-1.cdn.office.net/files/fabric-cdn-prod_20221209.001/assets/fonts/segoeui-westeuropean/segoeui-semilight.woff2")
+    format("woff2");
+  font-weight: 350;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Segoe UI Web (West European)";
+  src: url("https://res-1.cdn.office.net/files/fabric-cdn-prod_20221209.001/assets/fonts/segoeui-westeuropean/segoeui-regular.woff2")
+    format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Segoe UI Web (West European)";
+  src: url("https://res-1.cdn.office.net/files/fabric-cdn-prod_20221209.001/assets/fonts/segoeui-westeuropean/segoeui-semibold.woff2")
+    format("woff2");
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "Segoe UI Web (West European)";
+  src: url("https://res-1.cdn.office.net/files/fabric-cdn-prod_20221209.001/assets/fonts/segoeui-westeuropean/segoeui-bold.woff2")
+    format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  /* Fluent font stack (web) */
+  --font-family-base:
+    "Segoe UI", "Segoe UI Web (West European)", -apple-system, BlinkMacSystemFont,
+    Roboto, "Helvetica Neue", sans-serif;
+  --font-family-mono: Consolas, "Courier New", monospace;
+
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+
+  /* Fluent 2 web type ramp — size / line-height */
+  --type-caption2-size: 10px;
+  --type-caption2-line: 14px;
+  --type-caption1-size: 12px;
+  --type-caption1-line: 16px;
+  --type-body1-size: 14px;
+  --type-body1-line: 20px;
+  --type-subtitle2-size: 16px;
+  --type-subtitle2-line: 22px;
+  --type-subtitle1-size: 20px;
+  --type-subtitle1-line: 26px;
+  --type-title3-size: 24px;
+  --type-title3-line: 32px;
+  --type-title2-size: 28px;
+  --type-title2-line: 36px;
+  --type-title1-size: 32px;
+  --type-title1-line: 40px;
+  --type-large-title-size: 40px;
+  --type-large-title-line: 52px;
+  --type-display-size: 68px;
+  --type-display-line: 92px;
+}

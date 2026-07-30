@@ -97,6 +97,21 @@ EDIT_TOOLS: list[dict] = [
 
 # ---- tool execution ----
 
+def _change(
+    label: str,
+    *,
+    lesson_id: str | None = None,
+    section_id: str | None = None,
+) -> dict[str, str]:
+    """Human-readable change plus optional navigation targets for the UI."""
+    payload: dict[str, str] = {"label": label}
+    if lesson_id:
+        payload["lesson_id"] = lesson_id
+    if section_id:
+        payload["section_id"] = section_id
+    return payload
+
+
 def _find_lesson(course: Course, lesson_id: str) -> tuple[CourseSection, int] | None:
     for section in course.sections:
         for i, lesson in enumerate(section.lessons):
@@ -108,10 +123,11 @@ def _find_section(course: Course, section_id: str) -> CourseSection | None:
     return next((s for s in course.sections if s.id == section_id), None)
 
 
-def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, str | None]:
+def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
     """Execute one tool against the in-memory course.
 
-    Returns (result_for_model, change_summary). change_summary is None for reads.
+    Returns (result_for_model, change). change is None for reads; otherwise a
+    dict with ``label`` and optional ``lesson_id`` / ``section_id`` for UI jump links.
     """
     if name == "get_lesson":
         found = _find_lesson(course, args.get("lesson_id", ""))
@@ -127,7 +143,7 @@ def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, st
                 changed.append(field)
         if not changed:
             return "Error: no fields provided", None
-        return "ok", f"Updated course {', '.join(changed)}"
+        return "ok", _change(f"Updated course {', '.join(changed)}")
 
     if name == "update_section":
         section = _find_section(course, args.get("section_id", ""))
@@ -136,49 +152,77 @@ def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, st
         for field in ("title", "summary"):
             if field in args and args[field] is not None:
                 setattr(section, field, str(args[field]))
-        return "ok", f"Updated section “{section.title}”"
+        first_lesson = section.lessons[0].id if section.lessons else None
+        return "ok", _change(
+            f"Updated section “{section.title}”",
+            lesson_id=first_lesson,
+            section_id=section.id,
+        )
 
     if name == "update_lesson":
         found = _find_lesson(course, args.get("lesson_id", ""))
         if not found:
             return f"Error: no lesson with id '{args.get('lesson_id')}'", None
-        lesson = found[0].lessons[found[1]]
+        section, idx = found
+        lesson = section.lessons[idx]
         for field in ("title", "summary", "callout", "eyebrow", "speaker_notes"):
             if field in args and args[field] is not None:
                 setattr(lesson, field, str(args[field]))
         if "points" in args and args["points"] is not None:
             lesson.points = [str(p) for p in args["points"]]
-        return "ok", f"Edited lesson “{lesson.title}”"
+        return "ok", _change(
+            f"Edited lesson “{lesson.title}”",
+            lesson_id=lesson.id,
+            section_id=section.id,
+        )
 
     if name == "set_checkpoint":
         found = _find_lesson(course, args.get("lesson_id", ""))
         if not found:
             return f"Error: no lesson with id '{args.get('lesson_id')}'", None
-        lesson = found[0].lessons[found[1]]
+        section, idx = found
+        lesson = section.lessons[idx]
         prompt = str(args.get("prompt", "")).strip()
         if not prompt:
             lesson.checkpoint = None
-            return "ok", f"Removed checkpoint from “{lesson.title}”"
+            return "ok", _change(
+                f"Removed checkpoint from “{lesson.title}”",
+                lesson_id=lesson.id,
+                section_id=section.id,
+            )
         lesson.checkpoint = Checkpoint(prompt=prompt, kind=args.get("kind") or "knowledge")
-        return "ok", f"Set checkpoint on “{lesson.title}”"
+        return "ok", _change(
+            f"Set checkpoint on “{lesson.title}”",
+            lesson_id=lesson.id,
+            section_id=section.id,
+        )
 
     if name == "set_quiz":
         found = _find_lesson(course, args.get("lesson_id", ""))
         if not found:
             return f"Error: no lesson with id '{args.get('lesson_id')}'", None
-        lesson = found[0].lessons[found[1]]
+        section, idx = found
+        lesson = section.lessons[idx]
         question = str(args.get("question", "")).strip()
         if not question:
             lesson.quiz = None
-            return "ok", f"Removed quiz from “{lesson.title}”"
+            return "ok", _change(
+                f"Removed quiz from “{lesson.title}”",
+                lesson_id=lesson.id,
+                section_id=section.id,
+            )
         options = [str(o) for o in (args.get("options") or [])]
         if len(options) < 2:
             return "Error: a quiz needs at least 2 options", None
-        idx = int(args.get("correct_index", 0))
-        if not 0 <= idx < len(options):
+        idx_opt = int(args.get("correct_index", 0))
+        if not 0 <= idx_opt < len(options):
             return "Error: correct_index out of range", None
-        lesson.quiz = QuizQuestion(question=question, options=options, correct_index=idx)
-        return "ok", f"Set quiz on “{lesson.title}”"
+        lesson.quiz = QuizQuestion(question=question, options=options, correct_index=idx_opt)
+        return "ok", _change(
+            f"Set quiz on “{lesson.title}”",
+            lesson_id=lesson.id,
+            section_id=section.id,
+        )
 
     if name == "add_lesson":
         section = _find_section(course, args.get("section_id", ""))
@@ -205,7 +249,14 @@ def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, st
                     pos = i + 1
                     break
         section.lessons.insert(pos, lesson)
-        return f"ok, created lesson id '{lesson_id}'", f"Added lesson “{lesson.title}” to “{section.title}”"
+        return (
+            f"ok, created lesson id '{lesson_id}'",
+            _change(
+                f"Added lesson “{lesson.title}” to “{section.title}”",
+                lesson_id=lesson.id,
+                section_id=section.id,
+            ),
+        )
 
     if name == "remove_lesson":
         found = _find_lesson(course, args.get("lesson_id", ""))
@@ -213,7 +264,15 @@ def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, st
             return f"Error: no lesson with id '{args.get('lesson_id')}'", None
         section, i = found
         removed = section.lessons.pop(i)
-        return "ok", f"Removed lesson “{removed.title}”"
+        # Point at a neighbor so the UI can still open the section.
+        neighbor = None
+        if section.lessons:
+            neighbor = section.lessons[min(i, len(section.lessons) - 1)].id
+        return "ok", _change(
+            f"Removed lesson “{removed.title}”",
+            lesson_id=neighbor,
+            section_id=section.id,
+        )
 
     if name == "move_lesson":
         found = _find_lesson(course, args.get("lesson_id", ""))
@@ -226,7 +285,11 @@ def apply_tool(course: Course, name: str, args: dict[str, Any]) -> tuple[str, st
         lesson = source.lessons.pop(i)
         pos = max(0, min(int(args.get("position", 0)), len(target.lessons)))
         target.lessons.insert(pos, lesson)
-        return "ok", f"Moved lesson “{lesson.title}” to “{target.title}”"
+        return "ok", _change(
+            f"Moved lesson “{lesson.title}” to “{target.title}”",
+            lesson_id=lesson.id,
+            section_id=target.id,
+        )
 
     return f"Error: unknown tool '{name}'", None
 
@@ -268,7 +331,7 @@ def run_chat_turn(course_id: str, message: str, history: list[dict]) -> dict:
         {"role": "user", "content": message},
     ]
 
-    changes: list[str] = []
+    changes: list[dict[str, str]] = []
     reply = ""
 
     try:

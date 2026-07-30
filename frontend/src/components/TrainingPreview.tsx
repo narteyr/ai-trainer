@@ -89,33 +89,47 @@ function QuizSlide({ slide }: { slide: SlideSpec }) {
   const quiz = slide.quiz;
   if (!quiz) return <ContentSlide slide={slide} />;
   const letters = ["A", "B", "C", "D"];
+  const answered = selected !== null;
+  const isCorrect = answered && selected === quiz.correct_index;
   return (
     <div className="sl sl--quiz">
       <div className="sl-quiz__header">
-        <span className="sl-quiz__eyebrow">KNOWLEDGE CHECK</span>
+        <span className="sl-quiz__eyebrow">Knowledge check</span>
         <p className="sl-quiz__question">{quiz.question}</p>
       </div>
       <div className="sl-quiz__options">
         {quiz.options.map((opt, i) => {
-          const isCorrect = i === quiz.correct_index;
           const isSelected = selected === i;
           let cls = "sl-quiz__opt";
-          if (selected !== null) {
-            if (isCorrect) cls += " sl-quiz__opt--correct";
-            else if (isSelected) cls += " sl-quiz__opt--wrong";
+          if (answered && isSelected) {
+            cls += isCorrect ? " sl-quiz__opt--correct" : " sl-quiz__opt--wrong";
           }
           return (
-            <button key={i} className={cls} onClick={() => setSelected(i)}>
+            <button
+              key={i}
+              type="button"
+              className={cls}
+              onClick={() => !answered && setSelected(i)}
+              disabled={answered}
+            >
               <span className="sl-quiz__letter">{letters[i]}</span>
               <span className="sl-quiz__opt-text">{opt}</span>
-              {selected !== null && isCorrect && <span className="sl-quiz__check">✓</span>}
+              {answered && isSelected && isCorrect && <span className="sl-quiz__check">✓</span>}
             </button>
           );
         })}
       </div>
-      {selected !== null && (
-        <p className={`sl-quiz__feedback ${selected === quiz.correct_index ? "sl-quiz__feedback--ok" : "sl-quiz__feedback--err"}`}>
-          {selected === quiz.correct_index ? "Correct!" : `Correct answer: ${letters[quiz.correct_index]}`}
+      {answered && (
+        <p className={`sl-quiz__feedback ${isCorrect ? "sl-quiz__feedback--ok" : "sl-quiz__feedback--err"}`}>
+          {isCorrect ? "Correct!" : "Incorrect. Review the material and try again."}
+          {!isCorrect && (
+            <>
+              {" "}
+              <button type="button" className="sl-quiz__retry" onClick={() => setSelected(null)}>
+                Try again
+              </button>
+            </>
+          )}
         </p>
       )}
     </div>
