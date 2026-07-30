@@ -3,7 +3,9 @@ import type { Course, CourseLesson } from "../../types/course";
 import { CourseOutline } from "./CourseOutline";
 import { LessonStage } from "./LessonStage";
 import { ZoomDialog } from "./PlayerDialogs";
-import { buildLessonScript, useLessonSpeech } from "../../hooks/useLessonSpeech";
+import { useLessonSpeech } from "../../hooks/useLessonSpeech";
+import { useTrainingProgress } from "../../hooks/useTrainingProgress";
+import { useClipTimer } from "../../hooks/useClipTimer";
 
 interface Props {
   open: boolean;
@@ -12,192 +14,157 @@ interface Props {
   onClose: () => void;
 }
 
-function estimateDurationMs(lesson: CourseLesson): number {
-  const chars = buildLessonScript(lesson).length;
-  // ~14 chars/sec narration, clamp to a usable scrubber range
-  return Math.min(180_000, Math.max(5_000, (chars / 14) * 1000));
-}
-
+/**
+ * TrainingWindow component provides an immersive, video-like training experience
+ * with sequential lesson unlocking and text-to-speech narration.
+ * 
+ * Key features:
+ * - Sequential unlock: Lessons unlock only after completing previous ones
+ * - Progress tracking: Visual scrubber shows completion per lesson
+ * - TTS narration: Web Speech API narrates lesson content
+ * - Knowledge checks: Quiz gates prevent advancement until passed
+ * - Keyboard shortcuts: Space/K to play/pause, Left arrow for previous lesson
+ * 
+ * Business rules:
+ * - First lesson is always unlocked
+ * - Completing a lesson unlocks the next
+ * - Lessons with quizzes gate progress until quiz is passed
+ * - Users cannot skip ahead (enforced via UI disabling)
+ * - Progress resets each time the window opens
+ */
 export function TrainingWindow({ open, course, theme, onClose }: Props) {
   const lessons: CourseLesson[] = useMemo(
     () => course.sections.flatMap((s) => s.lessons),
     [course],
   );
 
-  const [activeLessonId, setActiveLessonId] = useState(lessons[0]?.id ?? "");
-  const [visited, setVisited] = useState<Set<string>>(() => new Set(lessons[0] ? [lessons[0].id] : []));
-  const [completedIds, setCompletedIds] = useState<Set<string>>(() => new Set());
+  // Use custom hooks for cleaner state management
+  const progress = useTrainingProgress(lessons, lessons[0]?.id ?? "");
+  const timer = useClipTimer(progress.activeLesson);
+  
   const [outlineCollapsed, setOutlineCollapsed] = useState(false);
   const [zoom, setZoom] = useState<{ src: string; caption: string } | null>(null);
   const [isPlaying, setIsPlaying] = useState(false);
   const [quizGate, setQuizGate] = useState(false);
-  const [courseDone, setCourseDone] = useState(false);
-  const [clipProgress, setClipProgress] = useState(0);
 
+  // Refs to avoid stale closures in async callbacks
   const isPlayingRef = useRef(isPlaying);
   const quizGateRef = useRef(quizGate);
-  const activeLessonIdRef = useRef(activeLessonId);
-  const clipElapsedRef = useRef(0);
-  const clipStartedAtRef = useRef<number | null>(null);
-  const clipDurationRef = useRef(5000);
 
   useEffect(() => {
     isPlayingRef.current = isPlaying;
   }, [isPlaying]);
+  
   useEffect(() => {
     quizGateRef.current = quizGate;
   }, [quizGate]);
-  useEffect(() => {
-    activeLessonIdRef.current = activeLessonId;
-  }, [activeLessonId]);
 
   // Reset session each time the preview opens.
   useEffect(() => {
     if (!open) return;
-    const first = lessons[0];
-    if (first) {
-      setActiveLessonId(first.id);
-      setVisited(new Set([first.id]));
-    }
-    setCompletedIds(new Set());
+    progress.resetProgress();
     setOutlineCollapsed(false);
     setIsPlaying(false);
     setQuizGate(false);
-    setCourseDone(false);
     setZoom(null);
-    setClipProgress(0);
-    clipElapsedRef.current = 0;
-    clipStartedAtRef.current = null;
+    timer.resetTimer(progress.activeLesson);
   }, [open, course.course_id]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const activeIndex = lessons.findIndex((l) => l.id === activeLessonId);
-  const activeLesson = activeIndex >= 0 ? lessons[activeIndex] : null;
-
-  const unlockedIds = useMemo(() => {
-    const ids = new Set<string>();
-    if (!lessons.length) return ids;
-    ids.add(lessons[0].id);
-    for (let i = 1; i < lessons.length; i++) {
-      if (completedIds.has(lessons[i - 1].id)) ids.add(lessons[i].id);
-      else break;
-    }
-    return ids;
-  }, [lessons, completedIds]);
-
-  const resetClipProgress = useCallback((lesson: CourseLesson | null) => {
-    clipElapsedRef.current = 0;
-    clipStartedAtRef.current = null;
-    clipDurationRef.current = lesson ? estimateDurationMs(lesson) : 5000;
-    setClipProgress(0);
-  }, []);
-
-  const markComplete = useCallback((lessonId: string) => {
-    setCompletedIds((prev) => {
-      if (prev.has(lessonId)) return prev;
-      const next = new Set(prev);
-      next.add(lessonId);
-      return next;
-    });
-  }, []);
-
+  /**
+   * Navigate to a specific lesson and reset state for the new lesson.
+   */
   const goTo = useCallback(
     (lessonId: string) => {
-      setActiveLessonId(lessonId);
-      setVisited((prev) => new Set(prev).add(lessonId));
-      setQuizGate(false);
-      setCourseDone(false);
-      const lesson = lessons.find((l) => l.id === lessonId) ?? null;
-      resetClipProgress(lesson);
+      const success = progress.navigateToLesson(lessonId);
+      if (success) {
+        setQuizGate(false);
+        timer.resetTimer(lessons.find((l) => l.id === lessonId) ?? null);
+      }
     },
-    [lessons, resetClipProgress],
+    [progress, lessons, timer],
   );
 
+  /**
+   * Advance from the current lesson to the next, marking current as complete.
+   * If at the end, marks course as done.
+   */
   const advanceFrom = useCallback(
     (fromId: string) => {
-      const idx = lessons.findIndex((l) => l.id === fromId);
-      if (idx < 0) return;
-      markComplete(fromId);
-      const next = lessons[idx + 1];
-      if (!next) {
-        setCourseDone(true);
+      progress.markComplete(fromId);
+      const success = progress.goToNext();
+      if (!success) {
+        // Course complete
         setIsPlaying(false);
         setQuizGate(false);
-        setClipProgress(1);
         return;
       }
       setQuizGate(false);
-      goTo(next.id);
     },
-    [lessons, markComplete, goTo],
+    [progress],
   );
 
+  /**
+   * Handle when speech narration ends naturally (not cancelled).
+   * Shows quiz if present, otherwise completes the lesson.
+   */
   const handleSpeechEnd = useCallback(() => {
-    const lessonId = activeLessonIdRef.current;
-    const lesson = lessons.find((l) => l.id === lessonId);
+    const lesson = progress.activeLesson;
     if (!lesson) return;
 
-    setClipProgress(1);
-    clipElapsedRef.current = clipDurationRef.current;
-    clipStartedAtRef.current = null;
+    // Mark timer as complete
+    timer.seek(100);
 
+    // If there's a quiz, gate further progress
     if (lesson.quiz) {
       setQuizGate(true);
       return;
     }
 
+    // If not auto-playing, just mark complete
     if (!isPlayingRef.current) {
-      markComplete(lesson.id);
+      progress.markComplete(lesson.id);
       return;
     }
+    
+    // Auto-advance to next lesson
     advanceFrom(lesson.id);
-  }, [lessons, markComplete, advanceFrom]);
+  }, [progress, timer, advanceFrom]);
 
-  const speech = useLessonSpeech(open ? activeLesson : null, { onEnd: handleSpeechEnd });
+  const speech = useLessonSpeech(open ? progress.activeLesson : null, {
+    onEnd: handleSpeechEnd,
+    onError: (error) => {
+      console.error("Speech synthesis failed:", error);
+      // Continue playback even if TTS fails
+    },
+  });
 
-  // Drive the scrubber while narrating.
+  // Sync timer with speech playback state
   useEffect(() => {
     if (!open) return;
-
-    if (speech.status === "speaking") {
-      if (clipStartedAtRef.current == null) {
-        clipStartedAtRef.current = performance.now();
-      }
-      let raf = 0;
-      const tick = () => {
-        const started = clipStartedAtRef.current;
-        if (started == null) return;
-        const elapsed = clipElapsedRef.current + (performance.now() - started);
-        const pct = Math.min(0.97, elapsed / clipDurationRef.current);
-        setClipProgress(pct);
-        raf = requestAnimationFrame(tick);
-      };
-      raf = requestAnimationFrame(tick);
-      return () => cancelAnimationFrame(raf);
+    
+    if (speech.status === "speaking" && !timer.isPlaying) {
+      timer.play();
+    } else if (speech.status === "paused" && timer.isPlaying) {
+      timer.pause();
     }
-
-    if (speech.status === "paused" && clipStartedAtRef.current != null) {
-      clipElapsedRef.current += performance.now() - clipStartedAtRef.current;
-      clipStartedAtRef.current = null;
-    }
-  }, [open, speech.status]);
+  }, [open, speech.status, timer]);
 
   // Auto-start narration when entering a lesson while playing (and not gated).
   useEffect(() => {
-    if (!open || !activeLesson || !isPlaying || quizGate || courseDone) return;
+    if (!open || !progress.activeLesson || !isPlaying || quizGate || progress.courseDone) return;
     const t = window.setTimeout(() => speech.play(), 40);
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps -- only re-run on lesson / play / gate changes
-  }, [open, activeLessonId, isPlaying, quizGate, courseDone]);
+  }, [open, progress.activeLessonId, isPlaying, quizGate, progress.courseDone]);
 
   const handlePlayPause = useCallback(() => {
     if (!speech.supported) return;
+    
     if (isPlaying) {
       setIsPlaying(false);
       if (speech.status === "speaking") speech.pause();
       return;
     }
-
-    setCourseDone(false);
 
     if (speech.status === "paused" && !quizGate) {
       setIsPlaying(true);
@@ -205,47 +172,47 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
       return;
     }
 
-    if (completedIds.has(activeLessonId) && !quizGate) {
-      const next = lessons[activeIndex + 1];
-      if (!next) {
-        setCourseDone(true);
+    // If current lesson is complete and not gated, advance to next
+    if (progress.completedIds.has(progress.activeLessonId) && !quizGate) {
+      const success = progress.goToNext();
+      if (!success) {
+        // Course complete, nothing to do
         return;
       }
-      goTo(next.id);
       setIsPlaying(true);
       return;
     }
 
     setIsPlaying(true);
-  }, [isPlaying, speech, quizGate, completedIds, activeLessonId, lessons, activeIndex, goTo]);
+  }, [isPlaying, speech, quizGate, progress]);
 
   const handleQuizPassed = useCallback(() => {
-    const lessonId = activeLessonIdRef.current;
+    const lessonId = progress.activeLessonId;
     if (!lessonId) return;
     window.setTimeout(() => {
       if (isPlayingRef.current) {
         advanceFrom(lessonId);
       } else {
-        markComplete(lessonId);
+        progress.markComplete(lessonId);
         setQuizGate(false);
       }
     }, 650);
-  }, [advanceFrom, markComplete]);
+  }, [progress, advanceFrom]);
 
   const stepBack = useCallback(() => {
-    const prev = lessons[activeIndex - 1];
-    if (!prev || !unlockedIds.has(prev.id)) return;
-    speech.cancel();
-    goTo(prev.id);
-  }, [lessons, activeIndex, unlockedIds, speech, goTo]);
+    const success = progress.goToPrevious();
+    if (success) {
+      speech.cancel();
+    }
+  }, [progress, speech]);
 
   const seekToLesson = useCallback(
     (lessonId: string) => {
-      if (!unlockedIds.has(lessonId)) return;
+      if (!progress.unlockedIds.has(lessonId)) return;
       speech.cancel();
       goTo(lessonId);
     },
-    [unlockedIds, speech, goTo],
+    [progress.unlockedIds, speech, goTo],
   );
 
   const handleClose = useCallback(() => {
@@ -273,18 +240,19 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
     return () => window.removeEventListener("keydown", onKey);
   }, [open, handleClose, handlePlayPause, stepBack, zoom]);
 
-  if (!open || !activeLesson) return null;
+  if (!open || !progress.activeLesson) return null;
 
-  const completedCount = completedIds.size;
-  const progress = lessons.length ? Math.round((completedCount / lessons.length) * 100) : 0;
+  const completedCount = progress.completedIds.size;
+  const progressPercent = lessons.length ? Math.round((completedCount / lessons.length) * 100) : 0;
   const previewUrl = `training.app/learn/${course.course_id}`;
 
   let statusLabel = "Ready";
   if (!speech.supported) statusLabel = "Speech not supported";
-  else if (courseDone) statusLabel = "Course complete";
+  else if (progress.courseDone) statusLabel = "Course complete";
   else if (quizGate) statusLabel = "Knowledge check";
   else if (isPlaying && speech.status === "speaking") statusLabel = "Playing";
   else if (!isPlaying || speech.status === "paused") statusLabel = "Paused";
+  else if (speech.status === "error") statusLabel = "Speech error";
   else statusLabel = "Playing";
 
   return (
@@ -308,15 +276,15 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
         <div className="co-trainwin__body co-shell co-shell--training co-shell--chat-collapsed" data-theme={theme}>
           <CourseOutline
             course={course}
-            activeLessonId={activeLessonId}
-            visited={visited}
+            activeLessonId={progress.activeLessonId}
+            visited={progress.visited}
             collapsed={outlineCollapsed}
             progressLabel={`${completedCount} of ${lessons.length} complete`}
-            progressPct={progress}
+            progressPct={progressPercent}
             onSelect={seekToLesson}
             learnerMode
-            unlockedIds={unlockedIds}
-            completedIds={completedIds}
+            unlockedIds={progress.unlockedIds}
+            completedIds={progress.completedIds}
           />
 
           <main className="co-stage co-stage--trainee">
@@ -331,15 +299,15 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
             </button>
 
             <LessonStage
-              key={activeLesson.id}
-              lesson={activeLesson}
+              key={progress.activeLesson.id}
+              lesson={progress.activeLesson}
               traineeMode
               showQuiz={quizGate}
               onQuizPassed={handleQuizPassed}
               onZoom={(src, caption) => setZoom({ src, caption })}
             />
 
-            {courseDone && (
+            {progress.courseDone && (
               <div className="co-train-complete">
                 <p>Training complete</p>
                 <button type="button" className="co-float co-float--primary" onClick={handleClose}>
@@ -351,12 +319,12 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
             <div className="co-vplayer" role="group" aria-label="Playback controls">
               <div className="co-vplayer__scrub" aria-hidden={!lessons.length}>
                 {lessons.map((lesson, i) => {
-                  const done = completedIds.has(lesson.id);
-                  const active = lesson.id === activeLessonId;
-                  const unlocked = unlockedIds.has(lesson.id);
+                  const done = progress.completedIds.has(lesson.id);
+                  const active = lesson.id === progress.activeLessonId;
+                  const unlocked = progress.unlockedIds.has(lesson.id);
                   let fill = 0;
                   if (done) fill = 1;
-                  else if (active) fill = quizGate ? 1 : clipProgress;
+                  else if (active) fill = quizGate ? 1 : timer.clipProgress / 100;
                   return (
                     <button
                       key={lesson.id}
@@ -382,7 +350,7 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
                 <button
                   type="button"
                   className="co-vplayer__btn"
-                  disabled={activeIndex <= 0}
+                  disabled={progress.activeIndex <= 0}
                   onClick={stepBack}
                   aria-label="Previous lesson"
                   title="Previous (←)"
@@ -395,7 +363,7 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
                   type="button"
                   className="co-vplayer__btn co-vplayer__btn--play"
                   onClick={handlePlayPause}
-                  disabled={!speech.supported || courseDone}
+                  disabled={!speech.supported || progress.courseDone}
                   aria-label={isPlaying ? "Pause" : "Play"}
                 >
                   {isPlaying ? (
@@ -410,10 +378,10 @@ export function TrainingWindow({ open, course, theme, onClose }: Props) {
                 </button>
                 <div className="co-vplayer__meta">
                   <span className="co-vplayer__status">{statusLabel}</span>
-                  <span className="co-vplayer__title">{activeLesson.title}</span>
+                  <span className="co-vplayer__title">{progress.activeLesson.title}</span>
                 </div>
                 <span className="co-vplayer__pos">
-                  {activeIndex + 1} / {lessons.length}
+                  {progress.activeIndex + 1} / {lessons.length}
                 </span>
               </div>
             </div>
