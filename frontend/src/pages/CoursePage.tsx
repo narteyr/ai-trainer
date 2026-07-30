@@ -13,6 +13,7 @@ import { CourseOutline } from "../components/player/CourseOutline";
 import { LessonStage } from "../components/player/LessonStage";
 import { ChatSidebar } from "../components/player/ChatSidebar";
 import { HistoryDialog, LibraryDialog, ResourcesDialog, ZoomDialog } from "../components/player/PlayerDialogs";
+import { ReviewDialog } from "../components/player/ReviewDialog";
 import "../course.css";
 
 export function CoursePage() {
@@ -29,11 +30,12 @@ export function CoursePage() {
   const [showHistory, setShowHistory] = useState(false);
   const [showChat, setShowChat] = useState(false);
   const [showLibrary, setShowLibrary] = useState(false);
-  const [showMenu, setShowMenu] = useState(false);
+  const [showReview, setShowReview] = useState(false);
   const [library, setLibrary] = useState<CourseSummary[]>([]);
   const [revisions, setRevisions] = useState<CourseRevision[]>([]);
   const [busy, setBusy] = useState(false);
   const menuRef = useRef<HTMLDivElement>(null);
+  const [showMenu, setShowMenu] = useState(false);
   const [theme, setTheme] = useState<"light" | "dark">(() => {
     const saved = localStorage.getItem("co-theme");
     if (saved === "light" || saved === "dark") return saved;
@@ -204,6 +206,13 @@ export function CoursePage() {
           </button>
           <button
             type="button"
+            className={`co-float co-float--label ${showReview ? "is-on" : ""}`}
+            onClick={() => setShowReview(true)}
+          >
+            Review
+          </button>
+          <button
+            type="button"
             className={`co-float co-float--label ${showChat ? "is-on" : ""}`}
             onClick={() => setShowChat((v) => !v)}
           >
@@ -226,6 +235,9 @@ export function CoursePage() {
                   Resources
                 </button>
                 <button type="button" role="menuitem" onClick={openHistory}>History</button>
+                <button type="button" role="menuitem" onClick={() => { setShowMenu(false); setShowReview(true); }}>
+                  Review &amp; approval
+                </button>
                 <div className="co-menu__rule" />
                 <button type="button" role="menuitem" disabled={busy} onClick={handleExport}>
                   {busy ? "Working…" : "Export PPTX"}
@@ -288,6 +300,13 @@ export function CoursePage() {
         busy={busy}
         onRevert={handleRevert}
         onClose={() => setShowHistory(false)}
+      />
+      <ReviewDialog
+        open={showReview}
+        courseId={courseId}
+        courseTitle={course.title}
+        sections={course.sections.map((s) => ({ id: s.id, title: s.title }))}
+        onClose={() => setShowReview(false)}
       />
     </div>
   );

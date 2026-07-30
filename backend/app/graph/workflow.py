@@ -23,11 +23,12 @@ from ..nodes.plan_training import plan_training
 from ..nodes.render_course import render_course
 from ..nodes.repair_content import repair_content
 from ..nodes.retrieve_context import retrieve_context
+from ..nodes.synthesize_analysis import synthesize_analysis
 from ..nodes.validate_content import validate_content
 from ..schemas.job import JobRequest, JobStatus
 from ..services import job_service
 from ..utils.logging import get_logger
-from .routing import route_after_validation
+from .routing import route_after_validation, route_by_source
 from .state import TrainingState
 
 logger = get_logger(__name__)
@@ -39,6 +40,7 @@ def build_workflow():
 
     graph.add_node("ingest_document", ingest_document)
     graph.add_node("analyze_sources", analyze_sources)
+    graph.add_node("synthesize_analysis", synthesize_analysis)
     graph.add_node("plan_training", plan_training)
     graph.add_node("retrieve_context", retrieve_context)
     graph.add_node("generate_content", generate_content)
@@ -47,9 +49,14 @@ def build_workflow():
     graph.add_node("repair_content", repair_content)
     graph.add_node("render_course", render_course)
 
-    graph.add_edge(START, "ingest_document")
+    graph.add_conditional_edges(
+        START,
+        route_by_source,
+        {"document": "ingest_document", "topic": "synthesize_analysis"},
+    )
     graph.add_edge("ingest_document", "analyze_sources")
     graph.add_edge("analyze_sources", "plan_training")
+    graph.add_edge("synthesize_analysis", "plan_training")
     graph.add_edge("plan_training", "retrieve_context")
     graph.add_edge("retrieve_context", "generate_content")
     graph.add_edge("generate_content", "plan_annotations")
@@ -73,9 +80,13 @@ def run_job(job_id: str, request: JobRequest) -> None:
     token_usage.set_job_context(job_id)
     initial: TrainingState = {
         "job_id": job_id,
-        "document_id": request.document_id,
+        "document_id": request.document_id or job_id,
+        "topic": request.topic,
+        "notes": request.notes,
+        "source_mode": "topic" if request.is_topic_only else "document",
         "audience": request.audience,
         "training_goal": request.training_goal,
+        "instructions": request.instructions,
         "outputs": request.outputs,
         "page_range": request.page_range.model_dump() if request.page_range else None,
         "repair_attempts": 0,

@@ -14,3 +14,4 @@ tenacity>=8.3
 litellm>=1.55
 instructor>=1.7
 mistralai>=1.0
+mcp>=1.2

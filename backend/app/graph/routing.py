@@ -5,6 +5,15 @@ from __future__ import annotations
 from .state import TrainingState
 
 
+def route_by_source(state: TrainingState) -> str:
+    """Entry routing: topic-only jobs skip document ingest/analysis.
+
+    - "document" -> ingest_document -> analyze_sources -> plan_training
+    - "topic"    -> synthesize_analysis -> plan_training
+    """
+    return "topic" if state.get("source_mode") == "topic" else "document"
+
+
 def route_after_validation(state: TrainingState) -> str:
     """Decide whether to repair or proceed to rendering.
 

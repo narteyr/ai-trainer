@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 from pptx import Presentation
@@ -13,7 +12,7 @@ from ..schemas.document import DocumentImage, ParsedDocument, ParsedPage
 from ..utils import ids
 from ..utils.logging import get_logger
 from ..utils.text import clean_lines
-from . import storage_service
+from . import office_converter, storage_service
 
 logger = get_logger(__name__)
 
@@ -113,23 +112,6 @@ def _extract_table_text(shape) -> list[str]:
 # LibreOffice slide rendering (optional — enables full visual capture)
 # ---------------------------------------------------------------------------
 
-_SOFFICE_CANDIDATES = (
-    "soffice",
-    "/Applications/LibreOffice.app/Contents/MacOS/soffice",
-    "/usr/bin/soffice",
-    "C:\\Program Files\\LibreOffice\\program\\soffice.exe",
-)
-
-
-def _find_soffice() -> str | None:
-    import shutil
-    for candidate in _SOFFICE_CANDIDATES:
-        found = shutil.which(candidate) or (candidate if Path(candidate).exists() else None)
-        if found:
-            return found
-    return None
-
-
 def _try_libreoffice_render(pptx_path: Path, output_dir: Path) -> list[Path]:
     """Render every slide to a PNG via LibreOffice → PDF → PyMuPDF.
 
@@ -137,23 +119,10 @@ def _try_libreoffice_render(pptx_path: Path, output_dir: Path) -> list[Path]:
     builds, so we convert to PDF and rasterize each page instead. Returns []
     when LibreOffice is unavailable or conversion fails.
     """
-    soffice = _find_soffice()
-    if not soffice:
+    pdf_path = office_converter.convert_pptx_to_pdf(pptx_path, output_dir)
+    if pdf_path is None:
         return []
     try:
-        result = subprocess.run(
-            [soffice, "--headless", "--convert-to", "pdf",
-             "--outdir", str(output_dir), str(pptx_path)],
-            capture_output=True,
-            timeout=180,
-        )
-        if result.returncode != 0:
-            logger.warning("LibreOffice PDF conversion failed: %s", result.stderr[-300:])
-            return []
-        pdf_path = output_dir / f"{pptx_path.stem}.pdf"
-        if not pdf_path.exists():
-            return []
-
         import fitz  # PyMuPDF, already required by the PDF parser
 
         renders: list[Path] = []
@@ -165,9 +134,32 @@ def _try_libreoffice_render(pptx_path: Path, output_dir: Path) -> list[Path]:
                 renders.append(out)
         pdf_path.unlink(missing_ok=True)
         return renders
-    except (FileNotFoundError, subprocess.TimeoutExpired) as exc:
-        logger.warning("LibreOffice render unavailable: %s", exc)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("LibreOffice render rasterization failed: %s", exc)
         return []
+
+
+# ---------------------------------------------------------------------------
+# Speaker notes extraction (used to preserve notes across PPTX→PDF conversion)
+# ---------------------------------------------------------------------------
+
+def extract_speaker_notes(pptx_path: Path) -> dict[int, list[str]]:
+    """Map 1-based slide number -> cleaned speaker-note lines for a PPTX.
+
+    Slide numbers align 1:1 with the PDF page numbers produced when the deck is
+    converted to PDF, so the uploader can carry notes forward into the PDF path.
+    """
+    prs = Presentation(str(pptx_path))
+    notes_by_page: dict[int, list[str]] = {}
+    for idx, slide in enumerate(prs.slides):
+        if not slide.has_notes_slide:
+            continue
+        notes_text = slide.notes_slide.notes_text_frame.text or ""
+        lines = [n.strip() for n in notes_text.splitlines() if n.strip()]
+        cleaned = clean_lines(lines)
+        if cleaned:
+            notes_by_page[idx + 1] = cleaned
+    return notes_by_page
 
 
 # ---------------------------------------------------------------------------

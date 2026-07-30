@@ -34,6 +34,10 @@ class DocumentMeta(BaseModel):
     page_count: int = 0
     status: str = "uploaded"  # uploaded | parsed | error
     stored_path: str = ""
+    # Speaker notes captured from a PPTX before it was normalized to PDF, keyed by
+    # 1-based slide/page number. Merged back into parsed pages so author-provided
+    # context survives the PPTX→PDF conversion. Empty for native PDF uploads.
+    speaker_notes_by_page: dict[int, list[str]] = Field(default_factory=dict)
 
 
 class ParsedDocument(BaseModel):

@@ -59,6 +59,15 @@ def load_course(course_id: str) -> Course | None:
     return Course(**read_json(path))
 
 
+def resolve_course(course_id: str) -> Course | None:
+    """Load saved course JSON, or build from a legacy job record if needed."""
+    course = load_course(course_id)
+    if course is not None:
+        return course
+    from ..nodes.render_course import build_course_from_job  # noqa: PLC0415
+    return build_course_from_job(course_id)
+
+
 def list_courses() -> list[dict]:
     """Library view: every generated course, newest first."""
     from ..config import get_settings  # noqa: PLC0415

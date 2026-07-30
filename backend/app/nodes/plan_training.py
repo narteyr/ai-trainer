@@ -16,5 +16,6 @@ def plan_training(state: TrainingState) -> TrainingState:
         analysis,
         audience=state.get("audience", ""),
         goal=state.get("training_goal", ""),
+        instructions=state.get("instructions", ""),
     )
     return {"course_plan": plan.model_dump()}

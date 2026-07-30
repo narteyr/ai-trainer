@@ -56,9 +56,12 @@ def _path(job_id: str):
 
 def create_job(request: JobRequest) -> dict[str, Any]:
     job_id = ids.job_id()
+    # Topic-only jobs have no uploaded document; use the job_id as a stable stand-in
+    # so the record and downstream references (course.document_id) stay non-null.
+    document_id = request.document_id or job_id
     record = {
         "job_id": job_id,
-        "document_id": request.document_id,
+        "document_id": document_id,
         "status": JobStatus.queued.value,
         "progress": _PROGRESS[JobStatus.queued],
         "current_step": _STEP_LABEL[JobStatus.queued],
@@ -72,7 +75,7 @@ def create_job(request: JobRequest) -> dict[str, Any]:
     }
     with _lock:
         write_json(_path(job_id), record)
-    logger.info("Created job %s for document %s", job_id, request.document_id)
+    logger.info("Created job %s for source %s", job_id, request.document_id or "topic")
     return record
 
 

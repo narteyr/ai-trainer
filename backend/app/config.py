@@ -60,6 +60,13 @@ class Settings(BaseSettings):
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
     max_upload_mb: int = 50
 
+    # ---- MCP server (external AI tools: Claude, Codex, ...) ----
+    mcp_enabled: bool = True
+    # Comma-separated bearer keys accepted at the /mcp endpoint. When empty the
+    # endpoint runs UNAUTHENTICATED (a startup warning is logged) — set this before
+    # exposing the server beyond a trusted local network.
+    mcp_api_keys: str = ""
+
     # Storage paths
     uploads_dir: Path = DATA_DIR / "uploads"
     processed_dir: Path = DATA_DIR / "processed"
@@ -71,6 +78,10 @@ class Settings(BaseSettings):
     @property
     def cors_origin_list(self) -> list[str]:
         return [o.strip() for o in self.cors_origins.split(",") if o.strip()]
+
+    @property
+    def mcp_api_key_list(self) -> list[str]:
+        return [k.strip() for k in self.mcp_api_keys.split(",") if k.strip()]
 
     @property
     def ocr_enabled(self) -> bool:

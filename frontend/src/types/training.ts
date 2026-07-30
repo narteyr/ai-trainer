@@ -16,6 +16,7 @@ export interface JobRequest {
   training_goal: string;
   outputs: string[];
   page_range?: PageRange | null;
+  instructions?: string;
 }
 
 export interface JobCreatedResponse {

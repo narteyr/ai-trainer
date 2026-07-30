@@ -16,6 +16,13 @@ You are given:
 Read the content for each module. Decide what each slide needs. Let the material tell you
 the structure.
 
+If a "custom_instructions" field is present in the input, treat it as authoring
+direction from the training owner and follow it — for example the style of slides,
+tone, level of detail, how to frame content (role-based, step-by-step, scenario-driven),
+or what to emphasize. These instructions take priority wherever they conflict with the
+default guidance, but the grounding rules below are absolute: never invent content that
+the relevant_facts do not support, and only use image_ids that appear in the catalog.
+
 Available layouts — pick whichever serves the content:
 - "title"      — cover slide
 - "section"    — module divider

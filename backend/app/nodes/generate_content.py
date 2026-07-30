@@ -20,5 +20,6 @@ def generate_content(state: TrainingState) -> TrainingState:
         plan, analysis, parsed,
         outputs=state.get("outputs", ["pptx"]),
         module_contexts=state.get("module_contexts"),
+        instructions=state.get("instructions", ""),
     )
     return {"deck": deck.model_dump()}

@@ -16,8 +16,14 @@ class TrainingState(TypedDict, total=False):
     document_id: str
     audience: str
     training_goal: str
+    instructions: str
     outputs: list[str]
     page_range: Optional[dict[str, int]]
+
+    # topic-only source (no uploaded document)
+    topic: str
+    notes: str
+    source_mode: str   # "document" | "topic"
 
     # working artifacts (serializable dicts)
     parsed: dict[str, Any]

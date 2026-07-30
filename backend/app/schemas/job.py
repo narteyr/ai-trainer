@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from enum import Enum
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 
 class JobStatus(str, Enum):
@@ -28,11 +28,29 @@ class PageRange(BaseModel):
 
 
 class JobRequest(BaseModel):
-    document_id: str
+    # A job is sourced from EITHER an uploaded document (document_id) OR a topic
+    # prompt (topic + optional notes). At least one must be provided.
+    document_id: str | None = None
+    topic: str = ""
+    notes: str = ""
     audience: str = "General audience"
     training_goal: str = "Teach the key concepts from the source material"
     outputs: list[str] = Field(default_factory=lambda: ["pptx"])
     page_range: PageRange | None = None
+    # Free-form authoring instructions ("skills") that steer how the course is
+    # planned and written — e.g. "make it role-based", "one module per system".
+    # Assembled by the UI from attached files and/or pasted text.
+    instructions: str = ""
+
+    @model_validator(mode="after")
+    def _require_source(self) -> "JobRequest":
+        if not (self.document_id and self.document_id.strip()) and not self.topic.strip():
+            raise ValueError("Provide either a document_id or a topic")
+        return self
+
+    @property
+    def is_topic_only(self) -> bool:
+        return not (self.document_id and self.document_id.strip()) and bool(self.topic.strip())
 
 
 class JobCreatedResponse(BaseModel):

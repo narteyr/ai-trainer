@@ -16,9 +16,10 @@ router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 
 @router.post("", response_model=JobCreatedResponse)
 async def create_job(request: JobRequest, background: BackgroundTasks) -> JobCreatedResponse:
-    meta = storage_service.load_document_meta(request.document_id)
-    if not meta:
-        raise HTTPException(status_code=404, detail="Document not found")
+    if not request.is_topic_only:
+        meta = storage_service.load_document_meta(request.document_id)
+        if not meta:
+            raise HTTPException(status_code=404, detail="Document not found")
 
     record = job_service.create_job(request)
     background.add_task(run_job, record["job_id"], request)

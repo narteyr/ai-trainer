@@ -6,7 +6,7 @@ import json
 import re
 import time
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 
 from pydantic import BaseModel
 
@@ -169,13 +169,24 @@ def _vision_analyze(parsed: ParsedDocument) -> SourceAnalysis:
         else:
             page_text = "\n".join(page.text)
             content_note = "extracted text"
+        # Speaker notes are author-provided context (often the "why" behind a slide).
+        # Feed them to the model and treat them as authoritative supplementary context.
+        notes_block = ""
+        if page.speaker_notes:
+            notes_block = (
+                "\nAuthor speaker notes (context provided by the training owner — treat as "
+                "authoritative and use it to extract deeper, more accurate facts):\n"
+                + "\n".join(page.speaker_notes[:20])
+                + "\n"
+            )
         user = (
             f"Source page {page.page_number}.\n"
             f"Detected title: {page.title}\n"
-            f"Page content ({content_note}):\n{page_text}\n\n"
+            f"Page content ({content_note}):\n{page_text}\n"
+            f"{notes_block}\n"
             "Extract the facts visible on this page (including anything shown in the "
             "screenshot: field labels, values, buttons, validation messages, steps, "
-            "table data, process flows). "
+            "table data, process flows) as well as anything the speaker notes add. "
             f"Set source_pages to [{page.page_number}] for every fact."
         )
         try:
@@ -247,20 +258,103 @@ def _vision_analyze(parsed: ParsedDocument) -> SourceAnalysis:
     return SourceAnalysis(summary=summary, topics=topics[:15], facts=facts)
 
 
-def plan_training(analysis: SourceAnalysis, audience: str, goal: str) -> CoursePlan:
+def synthesize_analysis(
+    topic: str,
+    notes: str = "",
+    audience: str = "",
+    goal: str = "",
+) -> SourceAnalysis:
+    """Build a SourceAnalysis from a topic + optional notes, with no source document.
+
+    Powers topic-only generation: the planner and slide generator consume the same
+    SourceAnalysis shape they'd get from a parsed document, so no downstream node
+    needs to know whether a document existed.
+    """
+    if settings.use_mock_model:
+        return _mock_synthesize(topic, notes)
+    try:
+        payload = {
+            "topic": topic,
+            "notes": notes,
+            "audience": audience,
+            "training_goal": goal,
+        }
+        context = json.dumps(payload, ensure_ascii=False)
+        out = _structured("topic_synthesis.md", context, PageAnalysisOutput, temperature=0.4)
+        facts: list[Fact] = []
+        seen: set[str] = set()
+        for f in out.facts:
+            statement = (f.statement or "").strip()
+            if not statement:
+                continue
+            key = statement.lower()[:120]
+            if key in seen:
+                continue
+            seen.add(key)
+            facts.append(
+                Fact(
+                    fact_id=ids.fact_id(),
+                    kind=f.kind or "concept",
+                    statement=statement[:240],
+                    detail=f.detail or "",
+                    source_pages=[],
+                )
+            )
+        topics = [t.strip() for t in out.topics if t.strip()] or [topic.strip()]
+        summary = (out.summary or "").strip() or topic.strip()
+        if not facts:
+            return _mock_synthesize(topic, notes)
+        return SourceAnalysis(summary=summary, topics=topics[:15], facts=facts)
+    except ModelAuthError:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("synthesize_analysis LLM failed (%s); using mock.", exc)
+        return _mock_synthesize(topic, notes)
+
+
+def _mock_synthesize(topic: str, notes: str) -> SourceAnalysis:
+    """Deterministic topic-only analysis: derive facts from notes lines (or the topic)."""
+    topic = topic.strip()
+    lines = [ln.strip("-*• \t") for ln in notes.splitlines()]
+    lines = [ln for ln in lines if len(ln) >= 12 and not is_boilerplate(ln)]
+    facts: list[Fact] = []
+    seen: set[str] = set()
+    for line in lines:
+        key = line.lower()[:120]
+        if key in seen:
+            continue
+        seen.add(key)
+        facts.append(
+            Fact(fact_id=ids.fact_id(), kind=_classify(line), statement=line[:220], source_pages=[])
+        )
+    if not facts and topic:
+        facts.append(
+            Fact(fact_id=ids.fact_id(), kind="concept", statement=topic[:220], source_pages=[])
+        )
+    topics = [topic] if topic else ["Overview"]
+    summary = f"Topic-based training on: {topic}" if topic else "Topic-based training."
+    return SourceAnalysis(summary=summary, topics=topics, facts=facts[:80])
+
+
+def plan_training(
+    analysis: SourceAnalysis,
+    audience: str,
+    goal: str,
+    instructions: str = "",
+) -> CoursePlan:
     if settings.use_mock_model:
         return _mock_plan(analysis, audience, goal)
     try:
-        context = json.dumps(
-            {
-                "audience": audience,
-                "training_goal": goal,
-                "content_overview": analysis.summary,
-                "themes": analysis.topics,
-                "learning_points": _facts_as_list(analysis.facts),
-            },
-            ensure_ascii=False,
-        )
+        payload: dict[str, Any] = {
+            "audience": audience,
+            "training_goal": goal,
+            "content_overview": analysis.summary,
+            "themes": analysis.topics,
+            "learning_points": _facts_as_list(analysis.facts),
+        }
+        if instructions.strip():
+            payload["custom_instructions"] = instructions.strip()
+        context = json.dumps(payload, ensure_ascii=False)
         out = _structured("training_plan.md", context, TrainingPlanOutput, temperature=0.3)
         modules = [
             Module(module_id=ids.module_id(), **m.model_dump()) for m in out.modules
@@ -323,20 +417,19 @@ def generate_slides(
     parsed: ParsedDocument,
     outputs: list[str],
     module_contexts: list[dict] | None = None,
+    instructions: str = "",
 ) -> TrainingDeck:
     if settings.use_mock_model:
         return _mock_slides(plan, analysis, parsed, outputs)
     testable = [f for f in analysis.facts if f.kind == "business_rule"] or analysis.facts
+    custom = instructions.strip()
     try:
         if module_contexts:
-            context = json.dumps(
-                {
-                    "course_plan": plan.model_dump(),
-                    "module_contexts": module_contexts,
-                    "outputs": outputs,
-                },
-                ensure_ascii=False,
-            )
+            payload: dict[str, Any] = {
+                "course_plan": plan.model_dump(),
+                "module_contexts": module_contexts,
+                "outputs": outputs,
+            }
         else:
             # Legacy path: thin page list (used when retrieve_context was skipped)
             embedded_page_nums = {
@@ -347,16 +440,16 @@ def generate_slides(
                 for p in parsed.pages
                 if p.page_number in embedded_page_nums
             ]
-            context = json.dumps(
-                {
-                    "course_plan": plan.model_dump(),
-                    "learning_points": _facts_as_list(analysis.facts),
-                    "outputs": outputs,
-                    "pages_with_embedded_visuals": pages_with_visuals,
-                    "available_pages": [p.page_number for p in parsed.pages],
-                },
-                ensure_ascii=False,
-            )
+            payload = {
+                "course_plan": plan.model_dump(),
+                "learning_points": _facts_as_list(analysis.facts),
+                "outputs": outputs,
+                "pages_with_embedded_visuals": pages_with_visuals,
+                "available_pages": [p.page_number for p in parsed.pages],
+            }
+        if custom:
+            payload["custom_instructions"] = custom
+        context = json.dumps(payload, ensure_ascii=False)
         out = _structured("slide_generation.md", context, SlideGenerationOutput, temperature=0.3)
         slides = _slides_from_output(out, parsed)
         deck = TrainingDeck(title=plan.title, audience=plan.audience, slides=slides)
@@ -851,8 +944,8 @@ def _mock_analyze(parsed: ParsedDocument) -> SourceAnalysis:
     for page in parsed.pages:
         if page.title and is_meaningful_topic(page.title):
             topics.append(page.title)
-        # consider title + first few body lines as candidate facts
-        candidates = ([page.title] if page.title else []) + page.text[:6]
+        # consider title + first few body lines + author speaker notes as candidate facts
+        candidates = ([page.title] if page.title else []) + page.text[:6] + page.speaker_notes[:6]
         for line in candidates:
             line = line.strip()
             if len(line) < 12 or is_boilerplate(line):

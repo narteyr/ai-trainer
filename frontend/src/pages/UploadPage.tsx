@@ -13,6 +13,7 @@ const DEFAULT_FORM: GenerationFormValue = {
   outputs: ["pptx", "speaker_notes", "quiz"],
   usePageRange: false,
   pageRange: { start: 1, end: 10 },
+  instructions: "",
 };
 
 function formatDate(iso: string) {
@@ -64,6 +65,7 @@ export function UploadPage() {
         training_goal: form.trainingGoal,
         outputs: form.outputs,
         page_range: form.usePageRange ? form.pageRange : null,
+        instructions: form.instructions.trim() || undefined,
       });
       navigate(`/job/${job.job_id}`);
     } catch (e) {

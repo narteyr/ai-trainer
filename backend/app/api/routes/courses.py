@@ -26,11 +26,7 @@ class ChatRequest(BaseModel):
 
 
 def _get_course_or_404(course_id: str) -> Course:
-    course = course_service.load_course(course_id)
-    if course is None:
-        # legacy job from before the course-player pivot? build it now
-        from ...nodes.render_course import build_course_from_job
-        course = build_course_from_job(course_id)
+    course = course_service.resolve_course(course_id)
     if course is None:
         raise HTTPException(status_code=404, detail="Course not found")
     return course
